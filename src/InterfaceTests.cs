@@ -12,6 +12,63 @@ static void RunTestWindow(Application app){
  var timeout=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(9)};
  timeout.Tick+=(s,e)=>test.Close();timeout.Start();app.Run(test);
 }
+// The disposable window exits normally. Its helper and that helper's child
+// stay up long enough to test the second confirmation, then time out.
+static void RunFamilyWindow(Application app){
+ var helper=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"RamwellFixture-"+System.Diagnostics.Process.GetCurrentProcess().Id+".exe");
+ File.Copy(System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName,helper);
+ using(var child=System.Diagnostics.Process.Start(helper,"--test-mid")){}
+ RunTestWindow(app);
+}
+static async Task TestFamily(){
+ if(!InAppFolder(@"C:\Example\App.exe",@"c:\example\tools\helper.exe")||
+    InAppFolder(@"C:\Example\App.exe",@"C:\ExampleOther\helper.exe")||
+    InAppFolder(@"C:\Example\App.exe",@"D:\Example\App.exe")||
+    InAppFolder(@"C:\A.exe",@"C:\Other.exe"))throw new Exception("Helper boundary");
+ var exe=System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName;
+ using(var other=System.Diagnostics.Process.Start(exe,"--test-leaf"))
+ using(var main=System.Diagnostics.Process.Start(exe,"--test-family")){
+  for(int j=0;j<65;j++){await Task.Delay(70);main.Refresh();if(main.MainWindowHandle!=IntPtr.Zero)break;}
+  var target=(await Task.Run(()=>Scan())).Single(r=>r.Id==main.Id);
+  var fixture=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"RamwellFixture-"+main.Id+".exe");
+  for(int i=0;i<30;i++){
+   var children=System.Diagnostics.Process.GetProcessesByName(Path.GetFileNameWithoutExtension(fixture));
+   foreach(var child in children)child.Dispose();
+   if(children.Length==2)break;
+   await Task.Delay(70);
+  }
+  int reviews=0;
+  Func<CloseReview,bool> cancelDialog=review=>{
+   var check=w.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,new Action(()=>{
+    var prompt=Application.Current.Windows.Cast<Window>().Single(t=>t.Owner==w&&t.Title=="Close app");
+    try{
+     var body=(ScrollViewer)prompt.Content;
+     if(body.ActualHeight<125)throw new Exception("Close review clipped");
+     CaptureView(review.Force?"CloseRemaining":"CloseApp",body);
+    }finally{prompt.Close();}
+   }));
+   bool accepted=ConfirmFamily(review);
+   check.Task.GetAwaiter().GetResult();
+   if(accepted)throw new Exception("Closing a review must cancel");
+   return false;
+  };
+  Func<CloseReview,bool> approve=review=>{
+   reviews++;
+   if(review.Items.Length!=(review.Force?2:3)||review.Items.Any(m=>m.Id==other.Id||
+      !(m.Id==main.Id&&!review.Force||m.PathName==fixture)))
+    throw new Exception("Unexpected family review: "+String.Join(" | ",review.Lines()));
+   if(review.Force&&!main.HasExited)throw new Exception("Owner still running");
+   if(review.Force)cancelDialog(review);
+   return true;
+  };
+  var cancel=await CloseFamily(target,cancelDialog,s=>{});
+  if(cancel.Complete||main.HasExited||other.HasExited)throw new Exception("Cancelled app exited");
+  var result=await CloseFamily(target,approve,s=>{});
+  if(!result.Complete||other.HasExited||reviews!=2||!main.HasExited)throw new Exception("Family exit: "+result.Message);
+  File.Delete(fixture);
+  File.AppendAllText("checks.log","App family confirmation, surviving helper, unrelated instance and install boundary passed\n");
+ }
+}
 static async Task TestClose(){
  using(var helper=System.Diagnostics.Process.Start(System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName,"--test-window")){
   for(int j=0;j<45;j++){await Task.Delay(70);helper.Refresh();if(helper.MainWindowHandle!=IntPtr.Zero)break;}
@@ -45,6 +102,7 @@ static async Task TestClose(){
   if(!RequestClose(target,msg=>true)||!helper.WaitForExit(2200))throw new Exception("close");
   File.AppendAllText("checks.log","App badge, protection, stale PID, cancel, graceful close passed\n");
  }
+ await TestFamily();
 }
 static void AssertFit(){
  w.UpdateLayout();

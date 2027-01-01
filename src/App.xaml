@@ -293,7 +293,7 @@
 </DataGridTemplateColumn>
 <DataGridTemplateColumn Header="Action" Width="98" CanUserSort="False">
  <DataGridTemplateColumn.CellTemplate><DataTemplate>
-  <Button Tag="close" Visibility="{Binding CloseVisible}" Content="{DynamicResource CloseLabel}" HorizontalAlignment="Left" Background="#1CFF8489" Foreground="#FFBCBB" Padding="8,5" FontSize="13" ToolTip="Ask the app to close after confirmation"/>
+  <Button Tag="close" Visibility="{Binding CloseVisible}" Content="{DynamicResource CloseLabel}" HorizontalAlignment="Left" Background="#1CFF8489" Foreground="#FFBCBB" Padding="8,5" FontSize="13" ToolTip="Review the app and its helpers. If any remain after closing, you can end them separately."/>
  </DataTemplate></DataGridTemplateColumn.CellTemplate>
 </DataGridTemplateColumn>
 </DataGrid.Columns></DataGrid>

@@ -18,7 +18,7 @@ partial class Program {
   new Lesson("MEMORY HISTORY","\uE9D2","GraphUsed:GraphBars","Explore your last minute",
    "Ctrl+G opens this graph. Pick a reading, color and style. Your choices also appear on Overview. Freeze graph holds a snapshot while monitoring continues. Session history in the sidebar shows a longer view.",
    "Graph"),
-  new Lesson("APPS","\uECAA","AllGroups:SafeGroups","Find an open app","Choose Open apps to see windows you can close, or Protected to check cleanup exclusions. Details shows each process. Close app asks you to confirm first.","Apps"),
+  new Lesson("APPS","\uECAA","AllGroups:SafeGroups","Close an app and its helpers","Choose Open apps, then Close app to review related processes. Save your work first. If any stay open, End remaining stops them immediately and can lose unsaved changes.","Apps"),
   new Lesson("PROCESSES","\uE721","ProcessTools","Find what’s using RAM","Use Ctrl+F for names, paths or PIDs. Sort with Most RAM or a column heading. All apps filters by trust or protection. Reset clears filters. Click Live to pause the list. Ctrl+D changes row spacing."),
   new Lesson("PROCESS DETAILS","\uE8A7","NameCells","What does this process do?","Double-click a process name for a local explanation and advice. Look up online searches by name. Automatic lookup runs only when you open an unfamiliar process. A match cannot verify the file."),
   new Lesson("PROTECTION","\uE72E","SafetyCells","Protect apps from cleanup","Click the shield to exclude every process with that name from cleanup. A filled shield means protected. Close app asks for confirmation separately. Trust labels are personal notes."),

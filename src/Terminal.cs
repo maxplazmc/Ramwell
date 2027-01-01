@@ -283,21 +283,22 @@ partial class Program
                 Console.WriteLine("  Closing an app requires an interactive console. No request sent.");
                 return false;
             }
-            bool declined = false;
             try
             {
-                bool sent = RequestClose(target, message =>
+                var result = CloseFamily(target, review =>
                 {
-                    foreach (string line in message.Split('\n')) Console.WriteLine("  " + Display(line));
-                    if (target.IsProtected) Console.WriteLine("  Cleanup protection is on. This is a separate manual close.");
-                    string confirm = "CLOSE " + target.Id;
+                    Accent("  " + Display(review.Heading) + "\n");
+                    if (!review.Force) Console.WriteLine("  " + Display(review.WindowTitle));
+                    Console.WriteLine("  " + review.Summary);
+                    foreach (string line in review.Lines()) Console.WriteLine("    " + Display(line));
+                    if (!review.Force && target.IsProtected) Console.WriteLine("  Cleanup protection is on. This is a separate manual close.");
+                    Console.WriteLine("  " + Display(review.Warning));
+                    string confirm = (review.Force ? "END " : "CLOSE ") + target.Id;
                     Accent("  Type " + confirm + " to confirm, or press Enter to cancel > ");
-                    declined = Console.ReadLine() != confirm;
-                    return !declined;
-                });
-                Console.WriteLine(sent ? "  Close requested. Check the app for save prompts." :
-                    declined ? "  Cancelled. No close request sent." : "  Window changed or could not be verified. Run apps again.");
-                return sent;
+                    return Console.ReadLine() == confirm;
+                }, message => Console.WriteLine("  " + Display(message))).GetAwaiter().GetResult();
+                Console.WriteLine("  " + Display(result.Message));
+                return result.Complete;
             }
             catch (Exception ex)
             {
@@ -531,7 +532,8 @@ partial class Program
             "  find NAME|PID   Search by name or number (search)\n" +
             "  explain NAME|PID   Description, label and advice (why, what is)\n" +
             "  close NAME|PID  Exact app or PID. Confirm with CLOSE and its PID.\n" +
-            "                  Example: close 1234, then type CLOSE 1234 to confirm.\n" +
+            "                  Type CLOSE 1234 for PID 1234. If helpers remain,\n" +
+            "                  review them and type END 1234 or Enter to cancel.\n" +
             "  protected       Running tasks excluded from cleanup\n" +
             "  trusted         Tasks you labeled Trusted in the desktop app\n" +
             "  not trusted     Tasks you labeled Not trusted (untrusted)\n\n" +

@@ -683,6 +683,12 @@ static async void Show(string name){
  var app=new Application();
 #if UI_TEST
  if(args.Length==1&&args[0]=="--test-window"){RunTestWindow(app);return;}
+ if(args.Length==1&&args[0]=="--test-family"){RunFamilyWindow(app);return;}
+ if(args.Length==1&&args[0]=="--test-mid"){
+  using(var leaf=Process.Start(Process.GetCurrentProcess().MainModule.FileName,"--test-leaf"))leaf.WaitForExit(20000);
+  return;
+ }
+ if(args.Length==1&&args[0]=="--test-leaf"){System.Threading.Thread.Sleep(19000);return;}
 #endif
 #if UI_TEST
  file=Path.GetFullPath("mock-protected.txt");trustFile=Path.GetFullPath("mock-labels.txt");
