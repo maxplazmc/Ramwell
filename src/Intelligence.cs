@@ -82,14 +82,21 @@ partial class Row {
 }
 
 partial class Program {
+#if !RAMWELL_CMD
  static readonly Dictionary<string,ImageSource> images=new Dictionary<string,ImageSource>(StringComparer.OrdinalIgnoreCase);
+#endif
  [DllImport("user32.dll",CharSet=CharSet.Unicode,EntryPoint="PrivateExtractIconsW")]static extern uint Extract(string path,int index,int x,int y,IntPtr[] icons,uint[] ids,uint count,uint flags);
  [DllImport("user32.dll")]static extern bool DestroyIcon(IntPtr handle);
  static ImageSource AppIcon(IntPtr handle,out string imagePath){imagePath=null;
   if(handle==IntPtr.Zero)return null;
   int len=2048;var path=new System.Text.StringBuilder(len);
   if(!QueryFullProcessImageName(handle,0,path,ref len))return null;
-  string name=path.ToString();imagePath=name;ImageSource image;
+  string name=path.ToString();imagePath=name;
+#if RAMWELL_CMD
+  // The console needs the path for grouping and identification, but no icon bitmaps.
+  return null;
+#else
+  ImageSource image;
   if(images.TryGetValue(name,out image))return image;
   if(images.Count>=400||name.Length<4||name[1]!=':'||!name.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))return null;
   var icons=new IntPtr[1];
@@ -99,6 +106,7 @@ partial class Program {
    }
   }catch{image=null;}finally{if(icons[0]!=IntPtr.Zero)DestroyIcon(icons[0]);}
   images[name]=image;return image;
+#endif
  }
  static void SummaryLine(){
   var eligible=rows.Where(r=>r.Eligible&&r.MB>=64).ToList();

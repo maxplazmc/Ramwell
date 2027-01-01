@@ -1,6 +1,6 @@
 # Ramwell Free source guide
 
-The [build script](../build.ps1) compiles the Windows desktop app. Start with [Memory.cs](Memory.cs) for the entry point and [App.xaml](App.xaml) for the main window.
+The [shared build script](../Build%20and%20Run.cmd) compiles the desktop and console apps. Start with [Memory.cs](Memory.cs) for the desktop entry point, [App.xaml](App.xaml) for its main window, and [Terminal.cs](Terminal.cs) for the console assistant.
 
 | Area | Files |
 | --- | --- |
@@ -10,6 +10,6 @@ The [build script](../build.ps1) compiles the Windows desktop app. Start with [M
 | Charts, appearance and tutorial | Graph.cs, Themes.cs, Modes.cs, Tutorial.cs |
 | Seasonal scenes and artwork | Ambient.cs, Art.cs, Worlds.cs, PNG and ICO resources |
 | Manual updates | Updates.cs, Updates.xaml, WebUpdates.cs, release-public.xml |
-| Tests | Verify.cs, InterfaceTests.cs |
+| Tests | Verify.cs, TerminalTests.cs, InterfaceTests.cs |
 
 The XAML and images are embedded resources. The build keeps their resource names stable so the app can load them at runtime.
