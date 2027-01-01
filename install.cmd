@@ -69,8 +69,8 @@ exit /b 1
 
 :prepare
 rem Pin the reviewed Free sources. Update these two values together for a new build.
-set "rev=8493e63910c256bb140924b2309e325303808aa5"
-set "digest=E26670496CE747B6056CDF967D313AD4862AF34FD6182E32EA4503FCA40912E2"
+set "rev=f02143dad64db82fc63875600033f307f3a35aea"
+set "digest=47AA75311F5568D148F08844F6811E65753EB28A22E572DCD8B9439060FC372B"
 echo   1/3  Downloading Ramwell Free from GitHub...
 "%sys%\curl.exe" -q -fSs --proto "=https" --retry 1 --max-time 120 --output source.zip "https://codeload.github.com/maxplazmc/Ramwell/zip/%rev%"
 if errorlevel 1 exit /b 1
