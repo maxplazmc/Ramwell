@@ -1,0 +1,548 @@
+﻿using System;using System.IO;using System.Linq;using System.Windows;using System.Windows.Controls;using System.Threading.Tasks;
+partial class Program{
+static void CheckClick(string id){
+ w.UpdateLayout();
+ var b=B(id);
+ var pt=b.TranslatePoint(new Point(b.ActualWidth/2,b.ActualHeight/2),w);
+ var hit=w.InputHitTest(pt) as DependencyObject;
+ if(!b.IsEnabled||!b.IsHitTestVisible||hit==null||(hit!=b&&!b.IsAncestorOf(hit)))throw new Exception("Mouse blocked: "+id+" at "+pt+" in "+w.Width+" x "+w.Height);
+}
+static void RunTestWindow(Application app){
+ var test=new Window{Title="Ramwell disposable test",Width=200,Height=100,ShowInTaskbar=true,ShowActivated=false,Opacity=0};
+ var timeout=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(9)};
+ timeout.Tick+=(s,e)=>test.Close();timeout.Start();app.Run(test);
+}
+static async Task TestClose(){
+ using(var helper=System.Diagnostics.Process.Start(System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName,"--test-window")){
+  for(int j=0;j<45;j++){await Task.Delay(70);helper.Refresh();if(helper.MainWindowHandle!=IntPtr.Zero)break;}
+  var scan=await Task.Run(()=>Scan());
+  var names=new[]{"Lunar Client","Discord","ChatGPT","Spotify","Dawn (Feather)","Freebuff","firefox","chrome"};
+  foreach(var group in scan.Where(x=>names.Contains(x.Name)).GroupBy(x=>x.Name))
+   File.AppendAllText("checks.log",group.Key+" badges "+group.Count(x=>x.AppBadge==Visibility.Visible)+"/"+group.Count()+", close targets "+group.Count(x=>x.CanClose)+"\n");
+  if(scan.Any(x=>x.State=="App open"&&x.AppBadge!=Visibility.Visible))throw new Exception("unbadged sibling");
+  var main=new Row{Name="Example",ImagePath=@"C:\App\Example.exe",State="Window open",HasWindow=true,UserApp=true,Start=10};
+  var child=new Row{Name="Example",ImagePath=@"c:\app\EXAMPLE.EXE",State="Background",UserApp=true,Start=11};
+  var other=new Row{Name="Example",ImagePath=@"C:\Other\Example.exe",State="Background",UserApp=true,Start=12};
+  ClassifyApps(new System.Collections.Generic.List<Row>{main,child,other});
+  if(!main.CanClose||child.CanClose||child.Eligible||child.AppBadge!=Visibility.Visible||other.AppBadge==Visibility.Visible||other.Eligible)throw new Exception("grouping");
+  child.Update(new Row{State="Protected"});
+  if(child.AppBadge!=Visibility.Visible||child.CanClose)throw new Exception("lost badge");
+  var next=new Row{Name="Example",State="Background"};
+  child.Learn(next,DateTime.UtcNow);child.Update(next);
+  if(child.AppBadge==Visibility.Visible)throw new Exception("stale badge");
+  File.AppendAllText("checks.log","Grouping, protection, refresh and name collision passed\n");
+  var target=scan.Single(r=>r.Id==helper.Id);
+  if(!target.CanClose||target.AppBadge!=Visibility.Visible||target.Eligible)throw new Exception("app detection "+target.State+target.HasWindow+target.UserApp);
+   keep.Add(target.Name);
+   bool protectedAsked=false;
+   if(RequestClose(target,msg=>{protectedAsked=true;return false;})||!protectedAsked)throw new Exception("protected close");
+   keep.Remove(target.Name);
+  target.Start++;
+  if(RequestClose(target,msg=>{throw new Exception("stale prompt");}))throw new Exception("stale");
+  target.Start--;
+  bool asked=false;
+  if(RequestClose(target,msg=>{asked=true;return false;})||!asked||helper.HasExited)throw new Exception("cancel");
+  if(!RequestClose(target,msg=>true)||!helper.WaitForExit(2200))throw new Exception("close");
+  File.AppendAllText("checks.log","App badge, protection, stale PID, cancel, graceful close passed\n");
+ }
+}
+static void AssertFit(){
+ w.UpdateLayout();
+ var visible=table.Columns.Where(c=>c.Visibility==Visibility.Visible).ToList();
+ var sum=visible.Sum(c=>c.ActualWidth);
+ if(sum>table.ActualWidth-10||sum<table.ActualWidth-20||visible.Any(c=>c.ActualWidth+1<c.Width.Value))
+  throw new Exception("Table did not use the available width: "+sum+"/"+table.ActualWidth);
+ var tools=Get<DockPanel>("ProcessTools");
+ var title=tools.Children.Cast<FrameworkElement>().Last();
+ if(title.DesiredSize.Width>title.ActualWidth+1||title.ActualWidth<80)throw new Exception("Process heading clipped");
+ if(Get<TextBlock>("Rows").TranslatePoint(new Point(),tools).X<0)throw new Exception("Count outside toolbar");
+}
+static async Task PreviewFree(){
+ var oldRows=rows.ToArray();var oldSkin=skin;var oldColor=palette;int oldMode=chosen;int oldOrder=order;
+ var savedWidth=w.Width;var savedHeight=w.Height;
+ rows.Clear();SetSkin(0,false);Accent("62E6C2",false);SetOrder(0);B("Tasks").Focus();
+ var names=new[]{"Chrome","Minecraft","Discord","Spotify","Desktop Window Manager","Steam Client WebHelper","OBS Studio","File Explorer","MedalEncoder","OneDrive","Windows Terminal","Microsoft Edge","Runtime Broker","Windows Audio"};
+ string[] states={"Window open","Protected","App open","Window open","Reserved","Background","Protected","Reserved","Background","Protected","Window open","App open","Reserved","Reserved"};
+ double[] amounts={2342.2,1853.7,681.4,447.5,368.4,341.9,321.9,298,225.4,199.2,160,110,98,86};
+ var now=DateTime.UtcNow;
+ var images=System.Diagnostics.Process.GetProcesses();
+ try{
+ for(int i=0;i<names.Length;i++){
+  string match=new[]{"chrome","javaw","Discord","spotify","dwm","steamwebhelper","obs64","explorer","MedalEncoder","OneDrive","WindowsTerminal","msedge","RuntimeBroker","audiodg"}[i];
+  var demo=new Row{Id=4224+i*1388,Name=names[i],State=states[i],MB=amounts[i],Start=1};
+  var live=images.FirstOrDefault(p=>{try{return p.ProcessName.Equals(match,StringComparison.OrdinalIgnoreCase);}catch{return false;}});
+  if(live!=null)try{string path;demo.Icon=AppIcon(live.Handle,out path);}catch{}
+  for(int j=0;j<21;j++){
+   var sample=new Row{Name=demo.Name,Id=demo.Id,State=demo.State,MB=amounts[i]+(j-20)*(i%3==0?.7:i%3==1?-.35:.01)+Math.Cos(.7*j+i)*1.8,Cpu=50,IO=0,HasWindow=demo.State=="Window open"||i==1,UserApp=true,AppProcess=i<4||i==6};
+   demo.Learn(sample,now.AddSeconds(3*(j-20)));
+  }
+  if(i==1||i==2||i==6)trust[demo.TrustKey]="Trusted";
+  rows.Add(demo);
+ }
+ }finally{foreach(var process in images)process.Dispose();}
+ Row.Peak=amounts[0];View();await Task.Delay(280);
+ Action draw=()=>{
+  Meter();history.Clear();
+  double last=Double.Parse(Get<TextBlock>("Used").Text)/(physical/1073741824.0);
+  for(int t=0;t<61;t++)history.Enqueue(1-last+(60-t)*.00026+.007*Math.Sin(t*.31)+.002*Math.Cos(t*.95)+.012*Math.Exp(-Math.Pow(t-15,2)/14)-.01*Math.Exp(-Math.Pow(t-42,2)/14));
+  DrawUsage();w.UpdateLayout();
+ };
+ draw();AssertFit();Capture("Dashboard");
+ var first=rows[0];var helper=rows[2];
+ var savedName=helper.Name;
+ helper.ImagePath=first.ImagePath=@"C:\Games\App.exe";helper.Name=first.Name;
+ if(CloseTarget(helper)!=first)throw new Exception("No window link for an app helper");
+ table.SelectedItem=helper;w.UpdateLayout();CheckClick("CloseSelected");
+ rows[1].ImagePath=first.ImagePath;
+ if(CloseTarget(helper)!=null)throw new Exception("Ambiguous main window");
+ rows[1].ImagePath=null;helper.ImagePath=@"D:\Other\App.exe";
+ if(CloseTarget(helper)!=null)throw new Exception("Unrelated main window");
+ if(MatchesQuery(helper,"App",@"C:\Games\App.exe")||!MatchesQuery(first,"App",@"C:\Games\App.exe")||
+    !MatchesQuery(first,"Games",@"C:/Games/"))throw new Exception("Path search collision");
+ helper.Name=savedName;helper.ImagePath=first.ImagePath=null;
+ table.SelectedItem=first;View();
+ if(first.StatusText!="Window open"||!first.CanClose)throw new Exception("Lost app status");
+ B("Pause").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+ first.SetProtection(true);View();
+ if(first.StatusText!="Protected"||!first.CanClose||first.Eligible)throw new Exception("Protected window lost its state");
+ first.SetProtection(false);View();
+ if(first.State!="Window open"||!first.CanClose||!paused)throw new Exception("Unprotect while paused");
+ B("Pause").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));table.SelectedItem=null;
+ File.AppendAllText("checks.log","Separate app status and actions, sibling lookup, duplicate paths and paused unprotect passed\n");
+ ApplyMode(0,false);await Task.Delay(380);draw();Capture("Season");
+ w.Width=960;w.Height=640;await Task.Delay(260);draw();Capture("Compact");
+ var check=rows.First(x=>x.Eligible);check.Selected=true;SetOrder(2);FilterTrust("Not protected");
+ CheckClick("ClearAll");CheckClick("Clean");CheckClick("Density");CheckClick("TrustFilter");CheckClick("Pause");
+ if(Get<TextBlock>("Heading").ActualWidth<80)throw new Exception("Process controls clipped");
+ if(table.Columns.Where(col=>col.Visibility==Visibility.Visible).Sum(col=>col.ActualWidth)>table.ActualWidth+1)throw new Exception("Clipped table");
+ draw();AssertFit();Capture("CompactSelected");
+ table.SelectedItem=rows[3];w.UpdateLayout();CheckClick("CloseSelected");CheckClick("AskApp");
+ Visible("AutoPanel",true);Note("Choose tasks to set up automatic cleanup.");w.UpdateLayout();
+ if(table.ActualHeight<80)throw new Exception("No room left for processes");
+ Capture("CompactDetails");Note("");Visible("AutoPanel",false);table.SelectedItem=null;
+ SetOrder(19);
+ foreach(double testWidth in new[]{1024d,1150d,1220d,1250d,1280d,1366d,1500d,960d}){
+  w.Width=testWidth;w.Height=760;w.UpdateLayout();await Task.Delay(45);
+  AssertFit();CheckClick("Clean");CheckClick("Pause");CheckClick("ClearAll");
+  if(testWidth==1024)Capture("Narrow");
+ }
+ check.Selected=false;ResetFilters();
+ w.Width=savedWidth;w.Height=savedHeight;ApplyMode(5,false);Show("Apps");await Task.Delay(300);Capture("Apps");
+ Get<TextBox>("GroupQuery").Text="Chrome";
+ CheckClick("ClearGroup");B("ClearGroup").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+ if(Get<DataGrid>("Groups").Items.Count!=names.Length)throw new Exception("Clear groups");
+ var savedKeep=keep;
+ keep=new System.Collections.Generic.HashSet<string>(rows.Where(r=>r.IsProtected).Select(r=>r.Name),StringComparer.OrdinalIgnoreCase);
+ keep.Add("Offline sample");
+ Show("Keep");await Task.Delay(250);Capture("Protected");
+ var savedApps=Get<DataGrid>("ProtectedTable");
+ if(savedApps.Items.Count!=4||savedApps.Items.Cast<AppTotal>().Single(a=>a.Name=="Offline sample").Count!=0)throw new Exception("Inactive saved protection");
+ Get<TextBox>("KeepQuery").Text="obs studio.exe";
+ if(savedApps.Items.Count!=1||((AppTotal)savedApps.Items[0]).Total!=amounts[6])throw new Exception("Protected view search");
+ Get<TextBox>("KeepQuery").Text="no-match";
+ if(!Get<StackPanel>("KeepEmpty").IsVisible)throw new Exception("Protected empty view");
+ CheckClick("ClearKeep");B("ClearKeep").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));CheckClick("GoProtect");
+ B("GoProtect").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+ if(page!="Tasks"||table.Items.Count!=rows.Count)throw new Exception("Return to find a process");
+ FilterTrust("Protected");B("Filter").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+ if(trustFilter!="All apps"||!only||table.Items.Count==0||table.Items.Cast<Row>().Any(x=>!x.Eligible))throw new Exception("Contradictory filters");
+ ResetFilters();keep=savedKeep;
+ File.AppendAllText("checks.log","Protected list, search, offline apps, app search reset and compatible filters passed\n");
+ Show("Tasks");await Task.Delay(250);Pick();await Task.Delay(250);Capture("Appearance");CloseModes();
+ foreach(var item in rows)trust.Remove(item.TrustKey);
+ rows.Clear();foreach(var item in oldRows)rows.Add(item);
+ Row.Peak=100;SetSkin(oldSkin,false);Accent(oldColor,false);ApplyMode(oldMode,false);SetOrder(oldOrder);View();
+ File.AppendAllText("checks.log","Free sidebar, table bounds, crowded toolbar and six Gaming mode restores passed\n");
+}
+static async Task CheckTutorial(){
+ if(!touring||lesson!=0)throw new Exception("first launch");
+ Action<string> click=id=>{CheckClick(id);B(id).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));};
+ click("TourNext");click("TourBack");click("TourSkip");
+ if(touring||!File.Exists(TourFile()))throw new Exception("skip failed");
+ StartIfNew();if(touring)throw new Exception("repeated tour");
+ int oldMode=chosen;double width=w.Width,height=w.Height;
+ foreach(var m in new[]{5,0}){
+  ApplyMode(m,false);w.Width=m==5?1120:960;w.Height=m==5?725:640;w.UpdateLayout();
+  click("Tutorial");
+  for(int i=0;i<lessons.Length;i++){
+   await Task.Delay(50);w.UpdateLayout();
+   var card=Get<Border>("TourCard");var layer=Get<Grid>("TourLayer");
+   var box=new Rect(card.TranslatePoint(new Point(),layer),card.RenderSize);
+   if(!touring||lesson!=i||previousRect.IsEmpty||box.IntersectsWith(previousRect)||box.Bottom>layer.ActualHeight||box.Right>layer.ActualWidth)throw new Exception("layout "+i+" "+box+" "+previousRect);
+   if(automatic||locked)throw new Exception("unexpected action");
+   if(m==5&&i==0){await Task.Delay(240);Capture("Tutorial");}
+   if(m==5&&i==5){await Task.Delay(240);Capture("ProtectionTour");}
+   click("TourNext");
+  }
+  if(touring||page!="Tasks"||Get<Grid>("GraphPanel").IsVisible||Get<Border>("AutoPanel").IsVisible)throw new Exception("restore");
+ }
+ ApplyMode(oldMode,false);w.Width=width;w.Height=height;w.UpdateLayout();
+ Show("Apps");click("Tutorial");
+ ((Button)Get<System.Windows.Controls.Primitives.UniformGrid>("TourSteps").Children[1]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+ if(lesson!=1||!Get<Grid>("GraphPanel").IsVisible)throw new Exception("Tour step link");
+ click("TourSkip");
+ if(page!="Apps"||Get<Grid>("GraphPanel").IsVisible||touring)throw new Exception("Tour restore");
+ Show("Tasks");await Task.Delay(240);
+ File.AppendAllText("checks.log","Tour passed all "+lessons.Length+" steps, 1120x725 and 960x640, step links and Apps restore\n");
+}
+static void Capture(string name){
+ if(table.IsVisible)File.AppendAllText("checks.log",name+" table "+table.ActualWidth+" widths "+String.Join(",",table.Columns.Select(col=>col.ActualWidth.ToString("0")))+"\n");
+ CaptureView(name,(FrameworkElement)w.Content);
+}
+static void CaptureView(string name,FrameworkElement root){
+ root.UpdateLayout();
+ var bmp=new System.Windows.Media.Imaging.RenderTargetBitmap((int)root.ActualWidth,(int)root.ActualHeight,96,96,System.Windows.Media.PixelFormats.Pbgra32);
+ bmp.Render(root);var png=new System.Windows.Media.Imaging.PngBitmapEncoder();png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+ using(var f=File.Create(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,name+".png")))png.Save(f);
+}
+static System.Collections.Generic.IEnumerable<TextBlock> ReadPanel(DependencyObject parent){
+ for(int i=0;i<System.Windows.Media.VisualTreeHelper.GetChildrenCount(parent);i++){
+  var child=System.Windows.Media.VisualTreeHelper.GetChild(parent,i);
+  if(child is TextBlock)yield return (TextBlock)child;
+  else foreach(var item in ReadPanel(child))yield return item;
+ }
+}
+static async Task TestDescriptionPanel(bool enabled,string expected){
+ if(!SaveSearchSetting(LookupPreference(),enabled))throw new Exception("Could not save fixture settings");
+ var inspect=w.Dispatcher.InvokeAsync(async ()=>{
+  var panel=Application.Current.Windows.Cast<Window>().Single(x=>x.Owner==w);
+  try{
+   for(int tries=0;tries<40;tries++){
+    await Task.Delay(60);
+    var message=ReadPanel(panel).FirstOrDefault(x=>x.Name=="ProcessSummary");
+    if(message!=null&&message.Text.Contains(expected))return;
+   }
+   throw new Exception("Process summary missing "+expected);
+  }finally{panel.Close();}
+ });
+ ExplainProcess(new Row{Name="FixtureApp",Id=123456,State="Background",MB=42,Seen=DateTime.UtcNow});
+ await inspect.Task.Unwrap();
+}
+static async Task TestDescriptions(){
+ foreach(var app in new[]{"OBS Studio","Microsoft Edge WebView2 Runtime","Google Chrome (64-bit)","RzSDKService","RzDeviceManagerEx","RzDiagnosticService","RzAppManager","SignalRgbService","GameManagerService3","Sucrose.Live.CefSharp","CefSharp.BrowserSubprocess","DiscordSystemHelper","MpDefenderCoreService","ArmouryCrate.Service"}){
+  var check=Identify(app,app,null,null);
+  if(check.Uncertain||check.Text==UnknownProcess)throw new Exception("Missed name "+app);
+ }
+ if(Identify("x1","Google Chrome (64-bit)",null,null).Uncertain||!Identify("x1","Google Chrome Cleaner",null,null).Uncertain)throw new Exception("Product alias specificity");
+ var guess=Identify("DiscordUpdater",null,null,null);
+ if(!guess.Uncertain||!guess.Text.Contains("Discord")||!guess.Text.Contains("updates"))throw new Exception("Helper family");
+ if(UnknownSummary("Protected",false).IndexOf("protected")<0)throw new Exception("Unknown app");
+ string answer="FixtureApp.exe is a Windows application by Example Inc. that captures game clips.";
+ if(OverviewText("FixtureApp",answer)!="Google AI Overview\n"+answer)throw new Exception("Publisher abbreviation");
+ if(OverviewText("FixtureApp","Fixture App is a Windows application for editing audio.")==null||OverviewText("App","FixtureApp is a Windows application for editing audio.")!=null)throw new Exception("Spaced product name");
+ if(UsableAnswer("Provider\n ")||UsableAnswer("Provider\nThis program is a tool that")||UsableAnswer("Provider\n   ...")||UsableAnswer("Provider\nNo description..."))throw new Exception("Fragment displayed");
+ const string wiki="{\"type\":\"standard\",\"title\":\"FixtureApp (software)\",\"extract\":\"FixtureApp is a Windows application by Example Inc. that captures game clips. A partial sentence that\"}";
+ var good=AppLookup.Match("FixtureApp",wiki,true);
+ if(!UsableAnswer(good)||!good.EndsWith("clips."))throw new Exception("Wiki fragment");
+ if(AppLookup.Match("FixtureApp",wiki.Replace("that captures game clips. A partial sentence that","that"),true)!=null)throw new Exception("Bad source accepted");
+ var token=System.Threading.CancellationToken.None;
+ foreach(string bad in new[]{"not json","",null,"{broken","{}",new string('x',132000)}){
+  string response=await AppLookup.TryProviders("FixtureApp",(second,ct)=>Task.FromResult(second?wiki:bad),token);
+  if(response!=good)throw new Exception("Source failure blocked fallback");
+ }
+ if(await AppLookup.TryProviders("FixtureApp",(second,ct)=>{if(!second)throw new TimeoutException();return Task.FromResult(wiki);},token)!=good)throw new Exception("Unavailable first provider");
+ if(await RaceAnswers(ct=>Task.FromResult(good),ct=>{throw new Exception("Unavailable");},token,2000)!=good)throw new Exception("Catalog result lost");
+ if(await RaceAnswers(ct=>{throw new Exception();},ct=>Task.FromResult(good),token,2000)!=good)throw new Exception("Fallback result lost");
+ Func<System.Threading.CancellationToken,Task<string>> stalled=async ct=>{await Task.Delay(4000,ct);return good;};
+ if(UsableAnswer(await RaceAnswers(stalled,stalled,token,30)))throw new Exception("Deadline");
+ using(var stop=new System.Threading.CancellationTokenSource()){
+  var running=RaceAnswers(stalled,stalled,stop.Token,4000);
+  stop.Cancel();
+  try{await running;throw new Exception("Cancellation ignored");}catch(OperationCanceledException){}
+ }
+ RememberAnswer("FixtureApp",good);RememberAnswer("FixtureApp","Lookup unavailable.");
+ if(RecallAnswer("fixtureapp")!=good)throw new Exception("Lost cached answer");
+ recentAnswers["FixtureApp"].Time=DateTime.UtcNow.AddMinutes(-20);
+ if(RecallAnswer("fixtureapp")!=null)throw new Exception("Expired result");
+ for(int slot=0;slot<32;slot++)RememberAnswer("sample"+slot,good);
+ if(recentAnswers.Count!=24)throw new Exception("Cache size");
+ recentAnswers.Clear();
+ RememberAnswer("FixtureApp",good);
+ await TestDescriptionPanel(false,"no visible app window");
+ await TestDescriptionPanel(true,"captures game clips.");
+ if(!SaveSearchSetting(LookupPreference(),false))throw new Exception("Restore search default");
+ recentAnswers.Clear();
+ File.AppendAllText("checks.log","Opt-in lookup and offline fallback both displayed in the app dialog\n");
+ File.AppendAllText("checks.log","Descriptions passed: product aliases, helper context, full sentences, alternate providers, timeout, cancellation and recent results\n");
+}
+static void Exercise(){
+ busy=true;
+ file=Path.GetFullPath("mock-protected.txt");
+ trustFile=Path.GetFullPath("mock-labels.txt");
+ keep.Clear();trust.Clear();
+ w.ShowInTaskbar=false;w.Opacity=0;w.ShowActivated=false;w.Loaded+=async(s,e)=>{try{
+SetSkin(0,false);Accent("62E6C2",false);await CheckTutorial();await TestDescriptions();var r=new Row{Name="Preview",ImagePath=@"C:\Tests\Preview.exe",Id=54321,State="Background",MB=100,Delta=2};
+rows.Add(r);
+View();table.SelectedItem=r;w.UpdateLayout();CheckClick("AskApp");
+var proc=System.Diagnostics.Process.GetCurrentProcess();
+proc.Refresh();long baseline=proc.WorkingSet64,high=baseline,basePrivate=proc.PrivateMemorySize64,highPrivate=basePrivate;
+string prefTest=System.IO.Path.Combine(Environment.CurrentDirectory,"search-setting-test.txt");
+if(ReadSearchSetting(prefTest)||!SaveSearchSetting(prefTest,true)||!ReadSearchSetting(prefTest)||!SaveSearchSetting(prefTest,false)||ReadSearchSetting(prefTest))throw new Exception("Search preference persistence");
+if(!DescribeLocal("RzEngineMon",null).Contains("Razer App Engine")||OfferGoogle(DescribeLocal("RzEngineMon.exe",null),"RzEngineMon"))throw new Exception("Razer lookup");
+if(!InlineAnswer("Wikipedia · ShareX\nScreen capture software.").StartsWith("Screen capture software.")||!InlineAnswer(null).Contains("No reliable match"))throw new Exception("Plain English answer");
+if(!OfferGoogle(DescribeLocal("MysteryProcess",null),"MysteryProcess")||OfferGoogle(ExplainName("Medal"),"Medal")||OfferGoogle(UnknownProcess,AppLookup.Query(@"C:\Private\App.exe"))||OfferGoogle(UnknownProcess,"private@example.org")||!GoogleUrl("Foo Bar").Contains("Foo%20Bar"))throw new Exception("Google fallback");
+if(!DescribeLocal("Medal",null).Contains("gameplay")||!DescribeLocal("MedalEncoder",null).Contains("video helper"))throw new Exception("Medal");
+if(AppLookup.Query(@"C:\Private\Medal.exe")!=null||AppLookup.Query("MedalEncoder")!="Medal")throw new Exception("lookup privacy");
+string catalogSample="{\"Packages\":[{\"Latest\":{\"Name\":\"ShareX\",\"Description\":\"Screen capture\"}}]}";
+if(!AppLookup.Match("sharex",catalogSample,false).Contains("Screen capture")||AppLookup.Match("Share",catalogSample,false)!=null)throw new Exception("catalog match");
+if(AppLookup.Match("Medal","{\"type\":\"standard\",\"title\":\"Medal\",\"extract\":\"A small metal disc\"}",true)!=null)throw new Exception("unrelated article");
+if(!DescribeLocal("Memory Compression",null).Contains("compressed")||!DescribeLocal("MysteryProcess",null).Contains("couldn't identify"))throw new Exception("local descriptions");
+if(!DescribeLocal("SampleMusicPlayer",null).Contains("plays audio")||!DescribeLocal("SampleBrowser",null).Contains("web pages"))throw new Exception("classification");
+var candidate=Identify("CaptureHost","Medal","Recorder helper","Sample Company");
+if(candidate.Uncertain||!candidate.Text.Contains("gameplay")||!IdentityDetails(candidate).Contains("Sample Company"))throw new Exception("Product info match");
+var unclear=Identify("X42","Example Tools","Library component","Sample Ltd.");
+if(AlternateProduct(unclear,"X42")!="Example Tools"||!unclear.Uncertain||!unclear.Text.Contains("Example Tools")||ShortReply(null,unclear.Text)!=unclear.Text)throw new Exception("File context lost");
+if(!Identify("GameUpdateService",null,null,null).Uncertain||!DescribeLocal("EpicWebHelper.EXE",null).Contains("Epic Games"))throw new Exception("Helper or alias");
+if(AppLookup.Query("private@company.test")!=null||AppLookup.Query("https://local.invalid")!=null)throw new Exception("unsafe query");
+if(UsableAnswer(await SafeResult(Task.Run<string>(()=>{return Int32.Parse("broken").ToString();}))))throw new Exception("Provider failure");
+if(AppLookup.Match("ShareX",catalogSample.Replace("Screen capture","An application that"),false)!=null)throw new Exception("Fragment accepted");
+if(!AppLookup.Match("ShareX",catalogSample.Replace("ShareX","ShareX (x64)"),false).Contains("Screen capture"))throw new Exception("Architecture variant");
+var dup="{\"Packages\":[{\"Latest\":{\"Name\":\"ShareX\",\"Description\":\"A\"}},{\"Latest\":{\"Name\":\"ShareX\",\"Description\":\"B\"}}]}";
+if(AppLookup.Match("ShareX",dup,false)!=null)throw new Exception("Ambiguous result");
+if(!NameOrId("Test",52,"pid:52")||NameOrId("Test",520,"pid:52")||NormalizeSearch("C:/Apps/Medal.exe")!="Medal")throw new Exception("PID/path match");
+if(ServiceNames(0,0)!="")throw new Exception("Invalid service target");
+File.AppendAllText("checks.log","Helper, product, unknown, ambiguous and private lookup tests passed\n");
+var example=new Row{Name="chrome",ImagePath=@"C:\app\chrome.exe",Id=43211,State="Window open",Start=1,HasWindow=true,UserApp=true};
+bool optional;
+CloseAdvice(example,out optional);if(!optional)throw new Exception("browser");
+example.State="Protected";CloseAdvice(example,out optional);if(optional)throw new Exception("protected");
+example.State="Window open";example.Name="MysteryProcess";CloseAdvice(example,out optional);if(optional)throw new Exception("unknown");
+example.Name="svchost";CloseAdvice(example,out optional);if(optional)throw new Exception("system");
+example.Name="chrome";example.HasWindow=false;CloseAdvice(example,out optional);if(optional)throw new Exception("helper");
+string partialText="TextInputHost.exe (often labeled Microsoft Text Input Application in Task Manager) is a legitimate Windows system process that";
+if(OverviewText("TextInputHost",partialText)!=null||OverviewText("TextInputHost",partialText+"...")!=null||OverviewText("TextInputHost",partialText+"…")!=null)throw new Exception("Accepted unfinished overview");
+if(OverviewText("TextInputHost",partialText+"\nshows the touch keyboard. Another fragment")!="Google AI Overview\n"+partialText+" shows the touch keyboard.")throw new Exception("Lost complete sentence");
+if(!DescribeLocal("TextInputHost",null).Contains("touch keyboard"))throw new Exception("Offline input host");
+if(OverviewText("App","OtherApp is a Windows application for drawing.")!=null||OverviewText("App","App is a Windows service. Click here to download software.")!=null)throw new Exception("Overview mismatch");
+if(Environment.GetEnvironmentVariable("RAMWELL_TEST_GOOGLE")!=null){
+ var sample=new Window{Owner=w,Width=510,Height=100,ShowInTaskbar=false};
+ var area=new StackPanel();sample.Content=area;
+ sample.Show();
+ try{
+  var fixture=await GoogleOverview(sample,area,"FixtureApp",System.Threading.CancellationToken.None);
+  if(fixture==null||!fixture.Contains("creating music")||area.Children.Count!=0)throw new Exception("Overview reading or disposal failed");
+  using(var canceled=new System.Threading.CancellationTokenSource()){
+   canceled.Cancel();
+   if(await GoogleOverview(sample,area,"FixtureApp",canceled.Token)!=null)throw new Exception("Canceled result");
+  }
+  using(var running=new System.Threading.CancellationTokenSource()){
+   var partial=GoogleOverview(sample,area,"FixtureApp",running.Token);
+   running.CancelAfter(80);
+   if(await partial!=null||area.Children.Count!=0)throw new Exception("Browser survived cancellation");
+  }
+  File.AppendAllText("checks.log","Delayed overview and cancellation checks passed\n");
+  if(Environment.GetEnvironmentVariable("RAMWELL_TEST_GOOGLE")=="1"){
+  var live=await GoogleOverview(sample,area,"ShareX",System.Threading.CancellationToken.None);
+  var explanation=live??await AppLookup.Find("ShareX",System.Threading.CancellationToken.None);
+  if(!explanation.Contains("ShareX")||area.Children.Count!=0)throw new Exception("No overview or fallback");
+  File.AppendAllText("checks.log","Overview fixture passed. Live result: "+explanation.Split('\n')[0]+"\n");
+  }
+ }finally{sample.Close();}
+}
+var inspectTask=w.Dispatcher.InvokeAsync(async ()=>{
+ await Task.Delay(400);
+ var info=Application.Current.Windows.Cast<Window>().Single(x=>x.Owner==w);
+ try{CaptureView("OverviewDialog",(FrameworkElement)info.Content);}finally{info.Close();}
+});
+ExplainProcess(new Row{Name="MedalEncoder",State="Background",Id=15800,MB=91.3,Seen=DateTime.UtcNow,QuietSince=DateTime.UtcNow});
+await inspectTask.Task.Unwrap();
+for(int run=0;run<10;run++){
+ r.ImagePath=typeof(Program).Assembly.Location;
+ bool popupSeen=false;
+ var closeAbout=w.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,new Action(()=>{
+  var popup=Application.Current.Windows.Cast<Window>().Single(x=>x.Owner==w);
+  popupSeen=popup.Title=="About this process";
+  proc.Refresh();high=Math.Max(high,proc.WorkingSet64);highPrivate=Math.Max(highPrivate,proc.PrivateMemorySize64);
+  popup.Close();
+ }));
+ B("AskApp").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await closeAbout.Task;
+ if(!popupSeen)throw new Exception("process popup");
+}
+table.SelectedItem=null;
+string measurements=String.Format("Offline checks passed, 10 dialog opens. Sampled working set baseline {0:F1} MB, peak {1:F1} MB, increase {2:F1} MB. Private increase {3:F1} MB",baseline/1e6,high/1e6,(high-baseline)/1e6,(highPrivate-basePrivate)/1e6);
+if(high-baseline>100000000||highPrivate-basePrivate>100000000)throw new Exception(measurements);
+rows.Add(new Row{Name="ProtectedApp",Id=43210,State="Protected",MB=12,Delta=-1});
+rows.Add(new Row{Name="Open",Id=32100,State="Window open",MB=45});
+View();
+if(string.IsNullOrEmpty(r.ImagePath))throw new Exception("missing path");
+TrustMenu(B("TrustFilter"),null);
+var choices=Get<StackPanel>("TrustChoices").Children;
+if(((Button)choices[2]).IsEnabled||((Button)choices[3]).IsEnabled||!((Button)choices[4]).IsEnabled)throw new Exception("empty choices enabled");
+Get<System.Windows.Controls.Primitives.Popup>("TrustPopup").IsOpen=false;
+FilterTrust("Trusted");
+if(Get<StackPanel>("EmptyPanel").Visibility!=Visibility.Visible)throw new Exception("empty");
+B("ResetFilters").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+if(table.Items.Count!=rows.Count)throw new Exception("reset failed");
+File.AppendAllText("checks.log",measurements+"\nFirst launch, skip, replay, back, finish and tour positioning passed. Empty filters disabled and reset passed\n");
+int i=2;
+foreach(string label in new[]{"Trusted","Not trusted","Unrated"}){
+TrustMenu(B("TrustFilter"),r);
+((Button)Get<StackPanel>("TrustChoices").Children[i++]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+trust.Clear();LoadTrust();FilterTrust(label);
+if(r.Trust!=label||!table.Items.Contains(r)||table.Items.Cast<Row>().Any(t=>t.Trust!=label))throw new Exception("failed "+label);
+File.AppendAllText("checks.log",label+" passed "+table.Items.Count+"\n");
+}
+FilterTrust("All apps");
+foreach(var option in new[]{"Protected","Not protected"}){
+ TrustMenu(B("TrustFilter"),null);
+ var btn=choices.OfType<Button>().Single(b=>b.Content.ToString().StartsWith(option+" "));
+ var expected=rows.Where(x=>(x.State=="Protected")==(option=="Protected")).ToList();
+ if(!btn.IsEnabled||!btn.Content.ToString().Contains("   "+expected.Count))throw new Exception("count "+option);
+ btn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+ if(table.Items.Count!=expected.Count||table.Items.Cast<Row>().Except(expected).Any())throw new Exception(option);
+ Get<TextBox>("Search").Text=expected.First().Name;ApplySearch();
+ if(!table.Items.Contains(expected.First())||table.Items.Cast<Row>().Except(expected).Any())throw new Exception("search");
+ File.AppendAllText("checks.log",option+" passed "+expected.Count+" with search\n");
+ ResetFilters();
+}
+for(int j=0;j<fields.Length;j++){
+ SetOrder(j);
+ var prop=typeof(Row).GetProperty(fields[j]);
+ var items=table.Items.Cast<Row>().ToList();
+ for(int k=1;k<items.Count;k++){
+ int cmp=System.Collections.Comparer.Default.Compare(prop.GetValue(items[k-1],null),prop.GetValue(items[k],null));
+ if((Desc(j)?cmp:-cmp)<0)throw new Exception(labels[j]);
+ }
+}
+File.AppendAllText("checks.log",fields.Length+" sort orders passed\n");
+SetOrder(12);
+r.Selected=true;
+await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+if(table.Items[0]!=r||Picked().Count()!=1)throw new Exception("picked sort");
+var search=Get<TextBox>("Search");
+search.Text=@"""C:\Tools\Open.exe""";ApplySearch();
+if(table.Items.Count!=1||B("ClearSearch").Visibility!=Visibility.Visible)throw new Exception("path search");
+CheckClick("ClearAll");CheckClick("ClearSearch");B("ClearSearch").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+if(search.Text!=""||table.Items.Count!=3)throw new Exception("clear search");
+bool wasDense=dense;CheckClick("Density");ToggleRows();
+if(table.RowHeight!=(wasDense?49:38)||ReadSearchSetting(DensityPath())==wasDense)throw new Exception("compact mode");
+ToggleRows();
+File.AppendAllText("checks.log","Path search, clear and saved row density passed\n");
+foreach(char ch in "OPEN.exe")search.AppendText(ch.ToString());
+if(search.Text!="OPEN.exe"||!searchDelay.IsEnabled)throw new Exception("typing");
+await Task.Delay(240);
+if(searchDelay.IsEnabled)throw new Exception("search timer");
+if(Picked().Any()||table.Items.Count!=1||B("Clean").Visibility==Visibility.Visible)throw new Exception("hidden pick");
+search.Text="54321";ApplySearch();
+if(!Picked().Any()||table.Items.Count!=1)throw new Exception("pid");
+search.Clear();
+var fullSize=w.Width;
+w.Width=960;
+FilterTrust("Not protected");w.UpdateLayout();CheckClick("ClearAll");CheckClick("Clean");
+B("ClearAll").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));if(trustFilter!="All apps")throw new Exception("Reset all");
+w.Width=fullSize;w.UpdateLayout();
+FilterTrust("Protected");
+if(Picked().Any())throw new Exception("hidden by protection");
+ResetFilters();
+B("Pause").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+if(B("Clean").IsEnabled||B("Smart").IsEnabled||B("Auto").IsEnabled)throw new Exception("pause");
+B("Pause").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+if(!B("Clean").IsEnabled)throw new Exception("resume");
+r.Approved=true;
+Protect(r.Name);
+if(r.Selected||r.Approved||r.State!="Protected"||!File.ReadAllLines(file).Contains(r.Name))throw new Exception("protect");
+Protect(r.Name);
+if(File.ReadAllLines(file).Contains(r.Name))throw new Exception("unprotect");
+File.AppendAllText("checks.log","Live picked sort, hidden selections, search, pause, resume and protection passed\n");
+var extra=new Row{Name="OpenHelper",Id=78012,State="Reserved",MB=14};
+var twin=new Row{Name="OPEN",Id=78013,State="Reserved",MB=23};
+rows.Add(extra);rows.Add(twin);
+double wide=w.Width,tall=w.Height;
+ w.Width=960;w.Height=640;w.UpdateLayout();
+ CheckClick("ExpandGraph");CheckClick("UpdatesButton");CheckClick("Specs");CheckClick("Apps");CheckClick("Density");
+ w.Width=wide;w.Height=tall;w.UpdateLayout();
+ CheckClick("Apps");Show("Apps");w.UpdateLayout();
+var totals=Get<DataGrid>("Groups");var matching=totals.Items.Cast<AppTotal>().Single(x=>x.Name.Equals("Open",StringComparison.OrdinalIgnoreCase));
+if(matching.Count!=2||Math.Abs(matching.Total-68)>.01)throw new Exception("wrong totals");
+Get<TextBox>("GroupQuery").Text="helper";
+if(totals.Items.Count!=1)throw new Exception("group search");
+Get<TextBox>("GroupQuery").Text="pid:78013";
+if(totals.Items.Count!=1||((AppTotal)totals.Items[0]).Count!=2)throw new Exception("Group PID");
+Get<TextBox>("GroupQuery").Clear();
+await Task.Delay(280);Capture("Apps");
+ShowAppRows("Open");
+if(table.Items.Count!=2)throw new Exception("exact group");
+ResetFilters();rows.Remove(extra);rows.Remove(twin);View();
+Row.Peak=100;foreach(var item in rows)item.Update(item);
+await Task.Delay(260);
+File.AppendAllText("checks.log","App totals, app search and exact drill-down passed\n");
+int saved=chosen;
+foreach(int mode in Enumerable.Range(0,6)){
+ ApplyMode(mode,false);Game(true);Game(false);
+ if(gaming||chosen!=mode||B("Picker").IsEnabled==false)throw new Exception("Game mode restore "+mode);
+ CheckClick("UpdatesButton");CheckClick("Specs");CheckClick("Gaming");CheckClick("ExpandGraph");CheckClick("Session");
+}
+ApplyMode(saved,false);CheckClick("ExpandGraph");
+ paletteFile=Path.GetFullPath("test-accent.txt");
+ int original=skin;
+ ApplyMode(5,false);Meter();
+ history.Clear();for(int t=0;t<61;t++)history.Enqueue(.3+.01*Math.Sin(t*.25)+.002*Math.Cos(t*.95));
+ Note("");DrawUsage();await PreviewFree();
+ Show("Insights");await Task.Delay(270);w.UpdateLayout();CheckClick("RefreshAdvice");
+ Capture("Advisor");B("RefreshAdvice").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+ Show("Tasks");await Task.Delay(240);
+
+ var lastLabel=Get<TextBlock>("WindowSize");if(lastLabel.TranslatePoint(new Point(0,lastLabel.ActualHeight),Get<Grid>("Hero")).Y>Get<Grid>("Hero").Height)throw new Exception("Clipped graph label");
+
+ CheckClick("Picker");Pick();w.UpdateLayout();
+ var themeOptions=Get<System.Windows.Controls.Primitives.UniformGrid>("ThemeGrid");
+ if(themeOptions.Children.Count!=skins.Length)throw new Exception("theme count");
+ ((Button)themeOptions.Children[skins.Length-1]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+ LoadTheme();if(skin!=skins.Length-1)throw new Exception("theme save");
+ SetSkin(original,false);File.AppendAllText("checks.log",skins.Length+" themes verified\n");
+ ApplyMode(saved,false);CheckClick("Gaming");B("Gaming").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));if(chosen!=5||!gaming)throw new Exception("Game on");
+ CheckClick("Gaming");B("Gaming").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));if(chosen!=saved||gaming)throw new Exception("Game off");
+ Meter();
+ var closeSessionOp=w.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,new Action(()=>{foreach(Window win in Application.Current.Windows.Cast<Window>().ToList())if(win.Owner==w&&win.Title.Contains("Session"))win.Close();}));
+ OpenSession();await closeSessionOp.Task;if(redraw!=null||sessionData.Count==0)throw new Exception("Session");
+ File.AppendAllText("checks.log","Session, game and scene restore passed\n");
+File.AppendAllText("checks.log","Expand mouse targeting passed in all six modes\n");
+B("ExpandGraph").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+w.UpdateLayout();
+if(!Get<Grid>("GraphPanel").IsVisible||Get<DockPanel>("Dashboard").IsEnabled)throw new Exception("expand");
+history.Clear();
+for(int a=0;a<61;a++)history.Enqueue(.22+.012*Math.Sin(a*.22));
+foreach(var m in metrics)foreach(var kind in styles){
+ CheckClick("Graph"+m);CheckClick("Graph"+kind);CheckClick("ExitGraph");
+ B("Graph"+m).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+ B("Graph"+kind).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+ if(series==null||series.Length!=61||style!=kind||metric!=m||chartPoints.Any(pt=>double.IsNaN(pt.Y)))throw new Exception("chart switch");
+ double expectedStart=m=="Free"?.22*physical/1073741824d:m=="Percent"?78:.78*physical/1073741824d;
+ if(!miniValues.SequenceEqual(series)||Math.Abs(series[0]-expectedStart)>.001)throw new Exception("Overview metric mismatch");
+ InspectMini(0);if(!Get<TextBlock>("GraphRange").Text.Contains(ValueText(expectedStart)))throw new Exception("Hover start");
+ InspectMini(miniWidth);if(!Get<TextBlock>("GraphRange").Text.StartsWith("Now"))throw new Exception("Hover end");
+ InspectMini(null);if(!Get<TextBlock>("GraphRange").Text.StartsWith("Low"))throw new Exception("Hover reset");
+ metric="";style="";LoadGraph();if(metric!=m||style!=kind)throw new Exception("Chart preference");
+}
+CheckClick("Freeze");FreezeGraph(true);
+double[] before=series.ToArray();
+history.Dequeue();history.Enqueue(.87);DrawUsage();
+if(snapshot==null||!before.SequenceEqual(series))throw new Exception("Snapshot changed");
+FreezeGraph(false);if(snapshot!=null||before.SequenceEqual(series))throw new Exception("Chart did not resume");
+Capture("Chart");
+File.AppendAllText("checks.log","Freeze and resume passed\n");
+foreach(Button sw in Get<StackPanel>("GraphColors").Children){
+ sw.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+ if(File.ReadAllText(paletteFile)!=(string)sw.Tag||Get<System.Windows.Shapes.Path>("MiniBars").Fill.ToString()!="#FF"+palette||!Get<Canvas>("BigChart").Children.OfType<System.Windows.Shapes.Path>().Any(x=>x.Fill.ToString()=="#FF"+palette))throw new Exception("chart color");
+}
+File.AppendAllText("checks.log","Graph colors passed\n");
+Meter();if(series.Length!=61)throw new Exception("live sample");
+B("ExitGraph").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+if(Get<Grid>("GraphPanel").IsVisible||!Get<DockPanel>("Dashboard").IsEnabled)throw new Exception("return");
+File.AppendAllText("checks.log","Chart expand, 9 combinations, live update and back passed\n");
+Meter();if(Get<TextBlock>("FreePercent").Text!=(100-load)+"% free")throw new Exception("Available RAM percentage");File.AppendAllText("checks.log","Free RAM badge passed\n");
+bool manual=false;
+var modalCheck=w.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,new Action(()=>{
+ var dialog=Application.Current.Windows.Cast<Window>().Single(x=>x.Owner==w);
+ var url=(TextBox)dialog.FindName("SiteUrl");
+ string official="https://ramwell.freebuff.site/";
+ bool ok=updateDialog&&Updates.ResolveSource(null)==official&&Updates.ResolveSource("  ")==official&&Updates.ResolveSource(official)==official;
+ url.Clear();foreach(char ch in official)url.AppendText(ch.ToString());
+ manual=ok&&url.Text==official&&Updates.searches==0&&((Button)dialog.FindName("Scan")).Content.ToString()=="Check now";
+ dialog.Close();
+}));
+B("UpdatesButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+await modalCheck.Task;if(!manual||Updates.searches!=0)throw new Exception("Unrequested update check");
+File.AppendAllText("checks.log","No update scans at launch or on opening Updates passed\n");
+await TestClose();}catch(Exception ex){File.WriteAllText("fail.txt",ex.ToString());}finally{w.Close();}};}
+}

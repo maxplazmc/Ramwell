@@ -1,0 +1,22 @@
+﻿<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Title="Ramwell updates" Width="580" SizeToContent="Height" ResizeMode="NoResize" WindowStartupLocation="CenterScreen" Background="#0D1629" Foreground="White" FontFamily="Segoe UI" FontSize="14">
+<Window.Resources>
+<Style TargetType="Button">
+<Setter Property="Padding" Value="16,10"/><Setter Property="Background" Value="#223555"/><Setter Property="Foreground" Value="#F4F8FF"/><Setter Property="Cursor" Value="Hand"/>
+<Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border Name="bg" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}" CornerRadius="9"><ContentPresenter HorizontalAlignment="Center"/></Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="bg" Property="Opacity" Value=".85"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter TargetName="bg" Property="Opacity" Value=".55"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+</Style></Window.Resources>
+<StackPanel Margin="24">
+<DockPanel><TextBlock Text="Ramwell" FontFamily="Segoe UI Variable Display, Segoe UI" FontWeight="Bold" FontSize="25"/><TextBlock Name="Current" Foreground="#A9BFE1" HorizontalAlignment="Right" VerticalAlignment="Center"/></DockPanel>
+<Border Background="#162640" Padding="20" CornerRadius="14" Margin="0,24,0,16">
+<StackPanel><TextBlock Text="RELEASE CHECK" Foreground="#8BE8CE" FontWeight="SemiBold" FontSize="12"/>
+<TextBlock Name="Headline" FontSize="22" FontWeight="SemiBold" Margin="0,8" TextWrapping="Wrap"/>
+<TextBlock Name="Detail" TextWrapping="Wrap" LineHeight="21" Foreground="#C7D6EE"/></StackPanel></Border>
+<Border Background="#122035" Padding="16" Margin="0,0,0,16" CornerRadius="12"><StackPanel>
+<DockPanel><Button Name="PickFolder" DockPanel.Dock="Right" Content="Choose folder" Padding="11,6" FontSize="13"/><Button Name="Forget" DockPanel.Dock="Right" Margin="0,0,6,0" Content="Use official site" Padding="10,6" FontSize="13"/><TextBlock Text="Update source" VerticalAlignment="Center" FontWeight="SemiBold"/></DockPanel>
+<TextBlock Name="FolderPath" Foreground="#B2C3DD" Margin="0,8,0,0" TextWrapping="Wrap" FontSize="13"/>
+<TextBlock Name="Source" Foreground="#8BE8CE" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}" FontSize="13" Margin="0,2,0,8"/>
+<Expander Header="Custom website" Foreground="#C7D6EE"><DockPanel Margin="0,10,0,4"><Button DockPanel.Dock="Right" Name="UseWebsite" Content="Use website" Padding="11,7" Margin="7,0,0,0"/><TextBox Name="SiteUrl" ToolTip="HTTPS address of the Ramwell download folder" Padding="7,6" Background="#0B1627" Foreground="White" CaretBrush="White" BorderBrush="#344B69"/></DockPanel>
+</Expander>
+</StackPanel></Border>
+<TextBlock Text="Only packages signed with the Ramwell release key can be installed. Your settings and labels stay on this PC." Foreground="#9DB2D4" TextWrapping="Wrap" Margin="2,0,2,22"/>
+<DockPanel LastChildFill="False"><Button Name="Browse" Content="Choose file…"/><Button Name="Install" DockPanel.Dock="Right" Background="#89EBD0" Foreground="#0B2630" FontWeight="SemiBold" Content="Install update" Visibility="Collapsed"/><Button Name="Scan" FontWeight="SemiBold" Foreground="#0D172B" Background="#97EDD9" DockPanel.Dock="Right" Margin="0,0,8,0" Content="Check now"/></DockPanel>
+</StackPanel></Window>
