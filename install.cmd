@@ -10,6 +10,7 @@ set "stamp=.ramwell-cli-v1"
 set "owned=ramwell.exe Microsoft.Web.WebView2.Core.dll Microsoft.Web.WebView2.Wpf.dll WebView2Loader.dll LICENSE.txt NOTICE.txt Ramwell-LICENSE.txt"
 if /i "%~nx0"=="ramwell-uninstall.cmd" goto :remove
 if /i "%~1"=="uninstall" goto :remove
+if /i "%~1"=="--upgrade" goto :upgrade
 if not "%~1"=="" if /i not "%~1"=="--no-start" (
     echo Usage: install.cmd [--no-start or uninstall]
     exit /b 2
@@ -44,6 +45,18 @@ if /i "%~1"=="--no-start" exit /b 0
 "%dest%\ramwell.exe"
 exit /b %errorlevel%
 
+:upgrade
+rem Give the launching console time to exit before checking for running copies.
+"%ps%" -NoProfile -NonInteractive -Command "Start-Sleep -Seconds 2"
+call "%~f0" --no-start
+if errorlevel 1 (
+    echo Could not update. Close other Ramwell CMD windows and retry.
+    pause
+    exit /b 1
+)
+"%dest%\ramwell.exe"
+exit /b %errorlevel%
+
 :failed
 popd
 if exist "%work%\previous\" (
@@ -56,8 +69,8 @@ exit /b 1
 
 :prepare
 rem Pin the reviewed Free sources. Update these two values together for a new build.
-set "rev=1a6bcb9bdb635b79abc15afa1eae78d90c82e194"
-set "digest=64232D0339D7C3E1A582E050047E24EC39453372A8CE3F318DE52B9F61503A99"
+set "rev=8493e63910c256bb140924b2309e325303808aa5"
+set "digest=E26670496CE747B6056CDF967D313AD4862AF34FD6182E32EA4503FCA40912E2"
 echo   1/3  Downloading Ramwell Free from GitHub...
 "%sys%\curl.exe" -q -fSs --proto "=https" --retry 1 --max-time 120 --output source.zip "https://codeload.github.com/maxplazmc/Ramwell/zip/%rev%"
 if errorlevel 1 exit /b 1
