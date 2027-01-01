@@ -22,25 +22,50 @@ static class TerminalTests
     static void Main()
     {
         string q;
-        foreach (var cmd in new[] { "apps", "status", "top", "tasks", "specs", "watch", "protected", "trusted",
+        foreach (var cmd in new[] { "apps", "close", "end", "status", "top", "tasks", "specs", "watch", "protected", "trusted",
             "not trusted", "suggestions", "clean", "help", "clear", "version", "check-update", "update", "exit" })
             Assert(Shell.Parse(cmd, out q) == cmd && Shell.HelpText.Contains(cmd), "help and dispatch " + cmd);
         Assert(Shell.Parse("What are my specs?", out q)=="specs" && Shell.Parse("/?", out q)=="help" &&
                Shell.Parse("update check", out q)=="check-update", "command aliases");
         Assert(Shell.Parse("close \"Lunar Client.exe\"", out q)=="close" && q=="Lunar Client.exe" &&
                Shell.Parse("should I close Chrome?", out q)=="explain", "close vs advice");
-        Assert(new[] {"close 0","close 99999999999","close a & b","close *","top 31","update https://example.invalid"}
+        Assert(Shell.Parse("end task 8234",out q)=="end" && q=="8234" &&
+            Shell.Parse("close process",out q)=="end" && q=="" &&
+            Shell.Parse("close process Example.exe",out q)=="end" && q=="Example.exe" &&
+            Shell.Parse("close app",out q)=="close" && q=="", "app and process menus");
+        Assert(new[] {"close 0","close 99999999999","close a & b","close *","end 0","end 99999999999",
+            "close process *","end a | b","top 31","update https://example.invalid"}
                .All(x=>Shell.Parse(x,out q)=="unknown"), "invalid actions");
         var a=Fake(888881,10);
         a.UserApp=a.HasWindow=true; a.State="Window open";
         var b=Fake(888882,11);
         b.UserApp=b.HasWindow=true; b.State="Protected";
         var sample=new[]{a,b,Fake(888883,12)};
-        Assert(Shell.ExactWindows(sample,"idletest.exe").Length==2 && Shell.ExactWindows(sample,"idle").Length==0 &&
-               Shell.ExactWindows(sample,"888882").Single()==b && !Shell.ExactWindows(sample,"888883").Any(),
-               "exact names, ambiguous results and helper PIDs");
+        bool exact;
+        b.MB=256;
+        var apps=Shell.Targets(sample,false);
+        Assert(apps.Length==2 && apps[0]==b && Shell.Matches(apps,"idletest.exe",out exact).Length==2 && exact &&
+               Shell.Matches(apps,"idle",out exact).Length==2 && !exact &&
+               Shell.Matches(apps,"888882",out exact).Single()==b && exact && !Shell.Matches(apps,"888883",out exact).Any(),
+               "app order, exact vs partial matches and helper PIDs");
+        a.Name="Idle";
+        Assert(Shell.Matches(apps,"idle",out exact).Single()==a && exact, "exact match takes priority");
+        sample[2].UserApp=true;
+        Assert(Shell.Targets(sample,true).Single()==sample[2], "separate task menu excludes app windows");
+        foreach (string blocked in new[]{"Reserved","Protected","Window open","Same name"}) {
+            sample[2].State=blocked;
+            Assert(!Shell.Targets(sample,true).Any(),blocked+" excluded from end menu");
+        }
+        sample[2].State="Background";sample[2].ImagePath=null;
+        Assert(!Shell.CanEnd(sample[2]),"unverified process excluded");
+        Assert(Shell.ConfirmClose("y",false,10) && Shell.ConfirmClose("YES",false,10) &&
+            Shell.ConfirmClose("CLOSE 10",false,10) && !Shell.ConfirmClose("CLOSE 11",false,10) &&
+            !Shell.ConfirmClose("END",false,10), "normal close confirmation");
+        Assert(Shell.ConfirmClose("end",true,10) && Shell.ConfirmClose("END 10",true,10) &&
+            new[]{null,"","y","yes","1","END 11","CLOSE 10"}.All(x=>!Shell.ConfirmClose(x,true,10)) &&
+            !Shell.ConfirmClose(null,false,10) && !Shell.ConfirmClose("",false,10), "separate force prompt, default cancel");
         b.UserApp=false; a.Start=0;
-        Assert(!Shell.ExactWindows(sample,"IdleTest").Any(), "unverified windows excluded");
+        Assert(!Shell.Targets(sample,false).Any(), "unverified windows excluded");
         Assert(Program.ComponentText("PartNumber","0x4142434420")=="ABCD" &&
                Program.ComponentText("PartNumber","0x41424300")=="0x41424300", "readable memory part numbers");
         string digest;

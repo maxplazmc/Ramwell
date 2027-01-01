@@ -47,7 +47,8 @@ partial class Program
             Accent("  [o_o]  RAMWELL  /  CMD  " + version + "     Local memory assistant\n");
             Status();
             Console.WriteLine("  Ask 'what uses the most RAM?' or 'what is chrome?'");
-            Console.WriteLine("  apps    specs    top    watch    smart clean    update    help    exit");
+            Console.WriteLine("  close    end    apps    specs    top    watch    smart clean    update    help    exit");
+            Console.WriteLine("  Type 'close' to pick an app or 'end' to pick one background process.");
             Console.WriteLine("  Learning in this session. Smart Clean needs at least 45 quiet seconds.");
             Sample();
             while (true)
@@ -246,45 +247,157 @@ partial class Program
             }
         }
 
-        internal static Row[] ExactWindows(IEnumerable<Row> tasks, string query)
+        internal static Row[] Targets(IEnumerable<Row> tasks, bool process)
         {
-            int id;
-            bool byPid = int.TryParse(query, out id);
-            string name = Regex.Replace(query, @"\.exe$", "", RegexOptions.IgnoreCase);
-            return tasks.Where(r => r.CanClose && r.Id != self && (byPid ? r.Id == id :
-                string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase))).ToArray();
+            return tasks.Where(r => process ? CanEnd(r) : r.CanClose && r.Id != self)
+                .OrderByDescending(r => r.MB).ThenBy(r => r.Id).ToArray();
         }
 
-        bool CloseWindow(string query, bool canPrompt)
+        internal static bool CanEnd(Row row)
         {
-            Row[] choices = ExactWindows(current, query);
-            if (choices.Length != 1)
+            return row.Id > 0 && row.Id != self && row.Start > 0 && row.UserApp &&
+                !row.HasWindow && !string.IsNullOrEmpty(row.ImagePath) &&
+                (row.Eligible || row.State == "App open");
+        }
+
+        internal static bool ConfirmClose(string input, bool force, int id)
+        {
+            string answer = (input ?? "").Trim();
+            string verb = force ? "end" : "close";
+            return answer.Equals(verb + " " + id, StringComparison.OrdinalIgnoreCase) ||
+                (force ? answer.Equals("end", StringComparison.OrdinalIgnoreCase) :
+                    answer.Equals("y", StringComparison.OrdinalIgnoreCase) ||
+                    answer.Equals("yes", StringComparison.OrdinalIgnoreCase));
+        }
+
+        // A menu number refers only to this frozen list. Outside the menu a
+        // number is always a PID, even when it is smaller than the list size.
+        internal static Row[] Matches(Row[] choices, string query, out bool exact)
+        {
+            exact = false;
+            if (query.Length == 0) return choices;
+            int pid;
+            if (int.TryParse(query, out pid))
             {
-                if (choices.Length > 1)
+                exact = true;
+                return choices.Where(r => r.Id == pid).ToArray();
+            }
+            string name = Regex.Replace(query, @"\.exe$", "", RegexOptions.IgnoreCase);
+            if (name.Length == 0) return new Row[0];
+            var full = choices.Where(r => string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (full.Length != 0) { exact = true; return full; }
+            return choices.Where(r => r.Name.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0).ToArray();
+        }
+
+        Row PickTarget(bool process, string query, bool canPrompt)
+        {
+            var choices = Targets(current, process);
+            bool exact;
+            var list = Matches(choices, query, out exact);
+            if (exact && list.Length == 1) return list[0];
+            const int page = 12;
+            int start = 0;
+            while (true)
+            {
+                if (list.Length == 0)
                 {
-                    PrintRows(choices, int.MaxValue);
-                    Console.WriteLine("  Several windows match. Choose one with close PID.");
+                    Console.WriteLine(process ? "  No eligible background process. Try 'close' for open apps." :
+                        "  No matching app window. Try 'end' for background processes.");
+                    if (query.Length > 0 && !process)
+                    {
+                        var helper = Find(query).Take(2).ToArray();
+                        if (helper.Length == 1 && !string.IsNullOrEmpty(helper[0].ImagePath))
+                            foreach (var app in choices.Where(r => string.Equals(r.ImagePath, helper[0].ImagePath, StringComparison.OrdinalIgnoreCase)))
+                                Console.WriteLine("  Window owner: {0}   Try close {1}", ShortName(app.Name), app.Id);
+                    }
+                    return null;
                 }
-                else
+                Accent(process ? "  END ONE BACKGROUND PROCESS\n" : "  CLOSE AN APP AND REVIEW ITS HELPERS\n");
+                Console.WriteLine("    #   {0,-24}       MiB      PID", process ? "Process" : "App");
+                int stop = canPrompt ? Math.Min(start + page, list.Length) : list.Length;
+                for (int i = start; i < stop; ++i)
                 {
-                    var matches = Find(query).ToArray();
-                    PrintRows(matches);
-                    Console.WriteLine("  Use an exact name or a window PID from apps. System tasks and background helpers cannot be closed.");
-                    if (matches.Length == 1 && !string.IsNullOrEmpty(matches[0].ImagePath))
-                        foreach (var ownerRow in current.Where(r => r.CanClose &&
-                            string.Equals(r.ImagePath, matches[0].ImagePath, StringComparison.OrdinalIgnoreCase)))
-                            Console.WriteLine("  Window owner: {0}   Try close {1}", ShortName(ownerRow.Name), ownerRow.Id);
+                    var row = list[i];
+                    Console.WriteLine("  {0,3}   {1,-24} {2,9:N1}  {3,7}{4}", i + 1, ShortName(row.Name), row.MB, row.Id,
+                        row.State == "App open" ? "  App helper" : row.IsProtected ? "  Protected" : "");
                 }
+                if (!canPrompt) return null;
+                if (list.Length > page) Console.WriteLine("  {0}-{1} of {2}   N next / B back", start+1, stop, list.Length);
+                Accent("  Pick a number or type a name to filter. Enter cancels > ");
+                string answer = (Console.ReadLine() ?? "").Trim();
+                if (answer == "" || answer.Equals("cancel", StringComparison.OrdinalIgnoreCase)) return null;
+                if (list.Length > page && answer.Equals("n", StringComparison.OrdinalIgnoreCase)) { if (stop < list.Length) start = stop; continue; }
+                if (list.Length > page && answer.Equals("b", StringComparison.OrdinalIgnoreCase)) { if (start > 0) start -= page; continue; }
+                int number;
+                if (int.TryParse(answer, out number))
+                {
+                    if (number > start && number <= stop) return list[number - 1];
+                    Console.WriteLine("  Choose a number in the # column.");
+                    continue;
+                }
+                var filtered = Matches(choices, answer, out exact);
+                if (filtered.Length == 0) { Console.WriteLine("  No match. Try another name."); continue; }
+                if (exact && filtered.Length == 1) return filtered[0];
+                list = filtered;
+                start = 0;
+            }
+        }
+
+        // End just one explicitly selected task. Never fall through to ending
+        // a name group or another PID if its identity or protection changes.
+        bool EndProcess(Row target)
+        {
+            using (var member = CloseMember.Open(target.Id))
+            {
+                if (member == null || member.Started != target.Start || member.Name != target.Name ||
+                    !string.Equals(member.PathName, target.ImagePath, StringComparison.OrdinalIgnoreCase))
+                {
+                    Console.WriteLine("  That process changed or is unavailable. Nothing ended.");
+                    return false;
+                }
+                Accent("  End only " + Display(member.Name) + "?\n");
+                Console.WriteLine("  PID {0}  /  {1:N1} MiB   {2}", member.Id, member.MB, Display(member.PathName));
+                Console.WriteLine("  This stops the process immediately. You could lose unsaved work or interrupt an app.");
+                Accent("  Type END to stop it, or press Enter to cancel > ");
+                if (!ConfirmClose(Console.ReadLine(), true, member.Id))
+                {
+                    Console.WriteLine("  Cancelled. Nothing ended.");
+                    return false;
+                }
+                nextScan = 0;
+                Sample();
+                var now = current.FirstOrDefault(r => SameTask(r, target));
+                if (!protectionReady || now == null || !CanEnd(now) || !member.Verify() ||
+                    Check(member.App, member.App.Handle, Active()) != "Background")
+                {
+                    Console.WriteLine("  Process changed, protected or unavailable. No end request sent.");
+                    return false;
+                }
+                member.App.Kill();
+                bool exited = member.App.WaitForExit(1600);
+                Console.WriteLine(exited ? "  Ended {0} (PID {1})." : "  Could not confirm exit of {0} (PID {1}).",
+                    Display(member.Name), member.Id);
+                return exited;
+            }
+        }
+
+        bool CloseWindow(string query, bool canPrompt, bool process)
+        {
+            if (process && !protectionReady)
+            {
+                Console.WriteLine("  Unable to read your protected list. Nothing ended.");
                 return false;
             }
-            var target = choices[0];
+            var target = PickTarget(process, query, canPrompt);
             if (!canPrompt)
             {
-                Console.WriteLine("  Closing an app requires an interactive console. No request sent.");
+                Console.WriteLine("  Use an interactive console to confirm. Nothing closed.");
                 return false;
             }
+            if (target == null) return false;
             try
             {
+                if (process) return EndProcess(target);
                 var result = CloseFamily(target, review =>
                 {
                     Accent("  " + Display(review.Heading) + "\n");
@@ -293,16 +406,16 @@ partial class Program
                     foreach (string line in review.Lines()) Console.WriteLine("    " + Display(line));
                     if (!review.Force && target.IsProtected) Console.WriteLine("  Cleanup protection is on. This is a separate manual close.");
                     Console.WriteLine("  " + Display(review.Warning));
-                    string confirm = (review.Force ? "END " : "CLOSE ") + target.Id;
-                    Accent("  Type " + confirm + " to confirm, or press Enter to cancel > ");
-                    return Console.ReadLine() == confirm;
+                    Accent(review.Force ? "  Type END to stop the remaining processes, or Enter to leave them > " :
+                        "  Ask the app to close? [y/N] > ");
+                    return ConfirmClose(Console.ReadLine(), review.Force, target.Id);
                 }, message => Console.WriteLine("  " + Display(message))).GetAwaiter().GetResult();
                 Console.WriteLine("  " + Display(result.Message));
                 return result.Complete;
             }
             catch (Exception ex)
             {
-                Console.WriteLine("  Could not request close. " + Display(ex.Message));
+                Console.WriteLine((process ? "  Could not end process. " : "  Could not request close. ") + Display(ex.Message));
                 return false;
             }
             finally { nextScan = 0; }
@@ -476,7 +589,8 @@ partial class Program
                 case "trusted": return "trusted";
                 case "not trusted": case "untrusted": return "not trusted";
                 case "clear": case "cls": return "clear";
-                case "close": return "apps";
+                case "close": case "close app": case "close apps": return "close";
+                case "end": case "end task": case "end process": case "close process": case "close task": return "end";
                 case "exit": case "quit": case "bye": return "exit";
                 case "ram": case "memory": case "status": case "how much ram is free":
                 case "how much ram do i have": case "how much memory is left": case "how much ram do i have left":
@@ -492,13 +606,14 @@ partial class Program
                 case "clean": case "smart clean": case "smart clean my ram": case "clean my ram":
                 case "clean ram": case "ai smart clean": case "free up ram": return "clean";
             }
-            var m = Regex.Match(text, @"^close (?:app )?(.+)$", RegexOptions.IgnoreCase);
+            var m = Regex.Match(text, @"^(close (?:process|task)|end(?: (?:task|process))?|close(?: app)?) (.+)$", RegexOptions.IgnoreCase);
             if (m.Success)
             {
-                query = m.Groups[1].Value.Trim(' ', '"');
+                string action = Regex.IsMatch(m.Groups[1].Value, @"^close(?: app)?$", RegexOptions.IgnoreCase) ? "close" : "end";
+                query = m.Groups[2].Value.Trim(' ', '"');
                 int pid;
-                if (Regex.IsMatch(query, @"^\d+$")) return int.TryParse(query, out pid) && pid > 0 ? "close" : "unknown";
-                return Regex.IsMatch(query, @"^[\p{L}\p{N}_.()\[\] +\-]+$") ? "close" : "unknown";
+                if (Regex.IsMatch(query, @"^\d+$")) return int.TryParse(query, out pid) && pid > 0 ? action : "unknown";
+                return Regex.IsMatch(query, @"^[\p{L}\p{N}_.()\[\] +\-]+$") ? action : "unknown";
             }
             m = Regex.Match(text, @"^(top|clean|smart clean) (\d{1,10})$", RegexOptions.IgnoreCase);
             int number;
@@ -531,9 +646,10 @@ partial class Program
             "  tasks           All processes by memory (processes, list)\n" +
             "  find NAME|PID   Search by name or number (search)\n" +
             "  explain NAME|PID   Description, label and advice (why, what is)\n" +
-            "  close NAME|PID  Exact app or PID. Confirm with CLOSE and its PID.\n" +
-            "                  Type CLOSE 1234 for PID 1234. If helpers remain,\n" +
-            "                  review them and type END 1234 or Enter to cancel.\n" +
+            "  close [NAME|PID] Pick an app by number, or try close chrome or close chr.\n" +
+            "                  Y asks it to quit. Review any leftovers before typing END.\n" +
+            "  end [NAME|PID]  Pick one background process (end task, close process).\n" +
+            "                  END stops it immediately. Enter cancels either action.\n" +
             "  protected       Running tasks excluded from cleanup\n" +
             "  trusted         Tasks you labeled Trusted in the desktop app\n" +
             "  not trusted     Tasks you labeled Not trusted (untrusted)\n\n" +
@@ -572,20 +688,20 @@ partial class Program
                     Console.WriteLine("  Unknown command or invalid target. Try top 5, apps, specs or help.");
                     return false;
             }
-            if (command == "apps" || command == "close") nextScan = 0;
+            if (command == "apps" || command == "close" || command == "end") nextScan = 0;
             Sample();
             switch (command)
             {
                 case "apps":
                     Accent("  Windows you can ask to close\n");
                     PrintRows(current.Where(r => r.CanClose), int.MaxValue);
-                    Console.WriteLine("  Try close PID. Cleanup protection still allows a manual close.");
+                    Console.WriteLine("  Type 'close' to pick by number, or 'close NAME'.");
                     break;
-                case "tasks": PrintRows(current, int.MaxValue); break;
+                case "tasks": PrintRows(current, int.MaxValue); Console.WriteLine("  Type 'end' for background processes or 'close' for apps."); break;
                 case "trusted": case "not trusted":
                     PrintRows(current.Where(r => string.Equals(r.Trust, command, StringComparison.OrdinalIgnoreCase)), int.MaxValue);
                     break;
-                case "close": return CloseWindow(query, canPrompt);
+                case "close": case "end": return CloseWindow(query, canPrompt, command == "end");
                 case "top": Top(query == "" ? 8 : Math.Min(int.Parse(query), 30)); break;
                 case "find": PrintRows(Find(query)); break;
                 case "explain": Explain(query); break;
