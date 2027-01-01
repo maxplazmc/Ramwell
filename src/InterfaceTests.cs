@@ -88,6 +88,11 @@ static async Task PreviewFree(){
   DrawUsage();w.UpdateLayout();
  };
  draw();AssertFit();Capture("Dashboard");
+ CheckClick("Biggest");
+ if((string)B("Biggest").Tag!=rows[0].Name)throw new Exception("Wrong largest group");
+ B("Biggest").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+ if(table.Items.Count!=1||table.Items[0]!=rows[0])throw new Exception("Largest group filter");
+ ResetFilters();
  var first=rows[0];var helper=rows[2];
  var savedName=helper.Name;
  helper.ImagePath=first.ImagePath=@"C:\Games\App.exe";helper.Name=first.Name;
@@ -131,6 +136,14 @@ static async Task PreviewFree(){
  Get<TextBox>("GroupQuery").Text="Chrome";
  CheckClick("ClearGroup");B("ClearGroup").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
  if(Get<DataGrid>("Groups").Items.Count!=names.Length)throw new Exception("Clear groups");
+ foreach(var name in new[]{"WindowGroups","SafeGroups","AllGroups"}){
+  CheckClick(name);B(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+  var items=Get<DataGrid>("Groups").Items.Cast<AppTotal>().ToArray();
+  var expected=rows.Where(r=>name=="AllGroups"||(name=="SafeGroups"?r.IsProtected:r.CanClose)).Select(r=>r.Name).Distinct().Count();
+  if(items.Length!=expected||items.Any(item=>item.Target!=null&&!item.Target.CanClose))throw new Exception("Group filter "+name);
+ }
+ if(UniqueWindow(new[]{rows[0],rows[1]})!=null)throw new Exception("Ambiguous group");
+ File.AppendAllText("checks.log","Largest app jump, open and protected group filters passed\n");
  var savedKeep=keep;
  keep=new System.Collections.Generic.HashSet<string>(rows.Where(r=>r.IsProtected).Select(r=>r.Name),StringComparer.OrdinalIgnoreCase);
  keep.Add("Offline sample");

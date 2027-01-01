@@ -22,6 +22,42 @@ static class TerminalTests
     static void Main()
     {
         string q;
+        foreach (var cmd in new[] { "apps", "status", "top", "tasks", "specs", "watch", "protected", "trusted",
+            "not trusted", "suggestions", "clean", "help", "clear", "version", "check-update", "update", "exit" })
+            Assert(Shell.Parse(cmd, out q) == cmd && Shell.HelpText.Contains(cmd), "help and dispatch " + cmd);
+        Assert(Shell.Parse("What are my specs?", out q)=="specs" && Shell.Parse("/?", out q)=="help" &&
+               Shell.Parse("update check", out q)=="check-update", "command aliases");
+        Assert(Shell.Parse("close \"Lunar Client.exe\"", out q)=="close" && q=="Lunar Client.exe" &&
+               Shell.Parse("should I close Chrome?", out q)=="explain", "close vs advice");
+        Assert(new[] {"close 0","close 99999999999","close a & b","close *","top 31","update https://example.invalid"}
+               .All(x=>Shell.Parse(x,out q)=="unknown"), "invalid actions");
+        var a=Fake(888881,10);
+        a.UserApp=a.HasWindow=true; a.State="Window open";
+        var b=Fake(888882,11);
+        b.UserApp=b.HasWindow=true; b.State="Protected";
+        var sample=new[]{a,b,Fake(888883,12)};
+        Assert(Shell.ExactWindows(sample,"idletest.exe").Length==2 && Shell.ExactWindows(sample,"idle").Length==0 &&
+               Shell.ExactWindows(sample,"888882").Single()==b && !Shell.ExactWindows(sample,"888883").Any(),
+               "exact names, ambiguous results and helper PIDs");
+        b.UserApp=false; a.Start=0;
+        Assert(!Shell.ExactWindows(sample,"IdleTest").Any(), "unverified windows excluded");
+        Assert(Program.ComponentText("PartNumber","0x4142434420")=="ABCD" &&
+               Program.ComponentText("PartNumber","0x41424300")=="0x41424300", "readable memory part numbers");
+        string digest;
+        foreach (var bad in new[]{"Ramwell|9.9.9|X","RamwellCMD|9.9.9|"+new string('0',64)+"|"+Convert.ToBase64String(new byte[256])})
+        {
+            bool refused=false;
+            try { Shell.Release(System.Text.Encoding.ASCII.GetBytes(bad),out digest); }
+            catch(System.IO.InvalidDataException) { refused=true; }
+            catch(System.Security.Cryptography.CryptographicException) { refused=true; }
+            Assert(refused,"invalid or wrong-edition release rejected");
+        }
+        var installer=System.Text.Encoding.ASCII.GetBytes("Test file");
+        using(var hash=System.Security.Cryptography.SHA256.Create())
+            digest=BitConverter.ToString(hash.ComputeHash(installer)).Replace("-","");
+        Assert(Shell.CheckHash(installer,digest),"matching installer accepted");
+        installer[0]^=1;
+        Assert(!Shell.CheckHash(installer,digest),"modified installer rejected");
         Assert(Shell.Parse("What's using my RAM?", out q) == "top", "usage question");
         Assert(Shell.Parse("What does Lunar Client do?", out q) == "explain" && q == "Lunar Client", "multi-word names");
         Assert(Shell.Parse("How much memory is Chrome using?", out q) == "explain" && q == "Chrome", "app memory question");

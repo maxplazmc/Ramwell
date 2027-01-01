@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -31,7 +33,8 @@ partial class Program
         const double GiB = 1073741824.0;
         readonly Stopwatch clock = Stopwatch.StartNew();
         long nextScan;
-        bool protectionReady;
+        bool protectionReady, leaving;
+        static readonly Version version = new Version(typeof(Terminal).Assembly.GetName().Version.ToString(3));
         string lastApp;
         List<Row> current = new List<Row>();
         readonly bool interactive = !Console.IsInputRedirected && !Console.IsOutputRedirected;
@@ -39,12 +42,12 @@ partial class Program
         internal int Run(string[] args)
         {
             if (args.Length != 0)
-                return Execute(string.Join(" ", args), false) ? 0 : 2;
+                return Execute(string.Join(" ", args), interactive, true) ? 0 : 2;
 
-            Accent("  [o_o]  RAMWELL  /  CMD     Local memory assistant\n");
+            Accent("  [o_o]  RAMWELL  /  CMD  " + version + "     Local memory assistant\n");
             Status();
             Console.WriteLine("  Ask 'what uses the most RAM?' or 'what is chrome?'");
-            Console.WriteLine("  watch   |   suggestions   |   smart clean   |   help   |   exit");
+            Console.WriteLine("  apps    specs    top    watch    smart clean    update    help    exit");
             Console.WriteLine("  Learning in this session. Smart Clean needs at least 45 quiet seconds.");
             Sample();
             while (true)
@@ -54,8 +57,9 @@ partial class Program
                 if (input == null) return 0;
                 string request = input.Trim();
                 if (request.Length == 0) continue;
-                if (Regex.IsMatch(request, @"^(quit|exit|bye)$", RegexOptions.IgnoreCase)) return 0;
-                Execute(request, interactive);
+                try { Execute(request, interactive); }
+                catch (Exception ex) { Console.Error.WriteLine("  Could not complete that request. " + Display(ex.Message)); }
+                if (leaving) return 0;
             }
         }
 
@@ -71,6 +75,7 @@ partial class Program
         // Keep all model updates on the main thread.
         string ReadWithSamples()
         {
+            if (!interactive) return Console.ReadLine();
             var line = Task.Run(() => Console.ReadLine());
             while (!line.Wait((int)Math.Max(1, nextScan - clock.ElapsedMilliseconds))) Sample();
             Sample();
@@ -97,7 +102,13 @@ partial class Program
             try { LoadTrust(); }
             catch (IOException) { trust.Clear(); }
             catch (UnauthorizedAccessException) { trust.Clear(); }
-            current = Merge(current, Scan(), DateTime.UtcNow);
+            try { current = Merge(current, Scan(), DateTime.UtcNow); }
+            catch (Exception)
+            {
+                protectionReady = false;
+                current.Clear();
+                Console.Error.WriteLine("  Process data unavailable. Waiting for the next scan.");
+            }
             nextScan = clock.ElapsedMilliseconds + 3000;
         }
 
@@ -169,15 +180,15 @@ partial class Program
             Console.WriteLine("  Shared memory can count more than once. Try 'find NAME' for PIDs.");
         }
 
-        static void PrintRows(IEnumerable<Row> source)
+        static void PrintRows(IEnumerable<Row> source, int limit = 20)
         {
             var matches = source.OrderByDescending(r => r.MB).ToArray();
             if (matches.Length == 0) { Console.WriteLine("  No matching tasks."); return; }
             Console.WriteLine("      PID  Process                         MiB  State");
-            foreach (Row row in matches.Take(20))
+            foreach (Row row in matches.Take(limit))
                 Console.WriteLine("  {0,7}  {1,-24}  {2,9:N1}  {3}", row.Id, ShortName(row.Name), row.MB,
                     row.Eligible ? row.Score : row.State);
-            if (matches.Length > 20) Console.WriteLine("  Showing 20 of {0}. Narrow your search.", matches.Length);
+            if (matches.Length > limit) Console.WriteLine("  Showing {0} of {1}. Narrow your search.", limit, matches.Length);
         }
 
         IEnumerable<Row> Find(string query)
@@ -197,7 +208,7 @@ partial class Program
                 if (lastApp == null) { Console.WriteLine("  Which app? Try 'explain chrome'."); return; }
                 query = lastApp;
             }
-            var matches = Find(query).OrderByDescending(r => r.MB).ToArray();
+            var matches = Find(query).OrderByDescending(r => r.CanClose).ThenByDescending(r => r.MB).ToArray();
             if (matches.Length == 0)
             {
                 string known = ProductGuide(query);
@@ -214,12 +225,149 @@ partial class Program
             }
             lastApp = task.Name;
             if (matches.Length > 1)
-                Console.WriteLine("  {0} matches, {1:N1} MiB combined. Showing the largest process.", matches.Length, matches.Sum(r => r.MB));
+                Console.WriteLine("  {0} matches, {1:N1} MiB combined. Showing {2}.", matches.Length, matches.Sum(r => r.MB), task.CanClose ? "the window owner" : "the largest process");
             Console.WriteLine("  {0}  /  PID {1}  /  {2:N1} MiB  /  {3}", Display(task.Name), task.Id, task.MB, task.State);
+            Console.WriteLine("  Your label: " + task.Trust + (task.CanClose ? "  /  Review with close " + task.Id : ""));
             Console.WriteLine("  " + Display(DescribeLocal(task.Name, task.ImagePath)));
             bool optional;
             Console.WriteLine("  " + Display(CloseAdvice(task, out optional)));
             if (task.Eligible) Console.WriteLine("  " + Display(task.Why));
+        }
+
+        void Specs()
+        {
+            Status();
+            Accent("\n  PC specifications\n");
+            foreach (var entry in Hardware())
+            {
+                Accent("  " + entry.Key + "\n");
+                foreach (var value in entry.Value.Split('\n'))
+                    Console.WriteLine("    " + (string.IsNullOrWhiteSpace(value) ? "Unavailable" : Display(value).Replace(" · ", " / ")));
+            }
+        }
+
+        internal static Row[] ExactWindows(IEnumerable<Row> tasks, string query)
+        {
+            int id;
+            bool byPid = int.TryParse(query, out id);
+            string name = Regex.Replace(query, @"\.exe$", "", RegexOptions.IgnoreCase);
+            return tasks.Where(r => r.CanClose && r.Id != self && (byPid ? r.Id == id :
+                string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase))).ToArray();
+        }
+
+        bool CloseWindow(string query, bool canPrompt)
+        {
+            Row[] choices = ExactWindows(current, query);
+            if (choices.Length != 1)
+            {
+                if (choices.Length > 1)
+                {
+                    PrintRows(choices, int.MaxValue);
+                    Console.WriteLine("  Several windows match. Choose one with close PID.");
+                }
+                else
+                {
+                    var matches = Find(query).ToArray();
+                    PrintRows(matches);
+                    Console.WriteLine("  Use an exact name or a window PID from apps. System tasks and background helpers cannot be closed.");
+                    if (matches.Length == 1 && !string.IsNullOrEmpty(matches[0].ImagePath))
+                        foreach (var ownerRow in current.Where(r => r.CanClose &&
+                            string.Equals(r.ImagePath, matches[0].ImagePath, StringComparison.OrdinalIgnoreCase)))
+                            Console.WriteLine("  Window owner: {0}   Try close {1}", ShortName(ownerRow.Name), ownerRow.Id);
+                }
+                return false;
+            }
+            var target = choices[0];
+            if (!canPrompt)
+            {
+                Console.WriteLine("  Closing an app requires an interactive console. No request sent.");
+                return false;
+            }
+            bool declined = false;
+            try
+            {
+                bool sent = RequestClose(target, message =>
+                {
+                    foreach (string line in message.Split('\n')) Console.WriteLine("  " + Display(line));
+                    if (target.IsProtected) Console.WriteLine("  Cleanup protection is on. This is a separate manual close.");
+                    string confirm = "CLOSE " + target.Id;
+                    Accent("  Type " + confirm + " to confirm, or press Enter to cancel > ");
+                    declined = Console.ReadLine() != confirm;
+                    return !declined;
+                });
+                Console.WriteLine(sent ? "  Close requested. Check the app for save prompts." :
+                    declined ? "  Cancelled. No close request sent." : "  Window changed or could not be verified. Run apps again.");
+                return sent;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("  Could not request close. " + Display(ex.Message));
+                return false;
+            }
+            finally { nextScan = 0; }
+        }
+
+        // Desktop and console releases have distinct signed formats.
+        const string Feed = "https://raw.githubusercontent.com/maxplazmc/Ramwell/main/";
+        internal static Version Release(byte[] feed, out string digest)
+        {
+            string[] fields = Encoding.ASCII.GetString(feed).Trim().Split('|');
+            if (fields.Length != 4 || fields[0] != "RamwellCMD" ||
+                !Regex.IsMatch(fields[1], @"\A\d+\.\d+\.\d+\z") ||
+                !Regex.IsMatch(fields[2], @"\A[A-F0-9]{64}\z")) throw new InvalidDataException();
+            using (var key = new RSACryptoServiceProvider(new CspParameters(24) { Flags = CspProviderFlags.CreateEphemeralKey }))
+            using (var pub = new StreamReader(typeof(Terminal).Assembly.GetManifestResourceStream("publickey")))
+            {
+                key.FromXmlString(pub.ReadToEnd());
+                byte[] message = Encoding.ASCII.GetBytes(string.Join("|", fields.Take(3)));
+                if (!key.VerifyData(message, "SHA256", Convert.FromBase64String(fields[3]))) throw new InvalidDataException();
+            }
+            digest = fields[2];
+            return Version.Parse(fields[1]);
+        }
+
+        internal static bool CheckHash(byte[] data, string digest)
+        {
+            using (var sha = SHA256.Create())
+                return BitConverter.ToString(sha.ComputeHash(data)).Replace("-", "") == digest;
+        }
+
+        bool UpdateCmd(bool apply, bool canPrompt)
+        {
+            Console.WriteLine("  Ramwell CMD {0}   Checking GitHub...", version);
+            try
+            {
+                string digest;
+                Version latest = Release(Updates.Fetch(new Uri(Feed + "ramwell-cmd-release.txt"), 2048), out digest);
+                if (latest <= version) { Console.WriteLine("  No newer CMD version available."); return true; }
+                Console.WriteLine("  Verified Ramwell CMD {0} is available.", latest);
+                if (!apply || !canPrompt)
+                {
+                    Console.WriteLine("  Open an interactive Command Prompt and run ramwell update to install.");
+                    return true;
+                }
+                Console.WriteLine(@"  Close other Ramwell CMD sessions. Setup installs to %LOCALAPPDATA%\Programs\Ramwell CMD.");
+                Console.WriteLine("  It builds from GitHub and NuGet and adds the command to your user PATH.");
+                Accent("  Type UPDATE to exit and start setup, or press Enter to cancel > ");
+                if (Console.ReadLine() != "UPDATE") { Console.WriteLine("  Cancelled."); return false; }
+                byte[] script = Updates.Fetch(new Uri(Feed + "install.cmd"), 65536);
+                if (!CheckHash(script, digest)) throw new InvalidDataException("Installer mismatch. Retry after GitHub refreshes.");
+                string folder = Path.Combine(Path.GetTempPath(), "Ramwell-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(folder);
+                string path = Path.Combine(folder, "install.cmd");
+                using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    stream.Write(script, 0, script.Length);
+                var start = new ProcessStartInfo(path, "--upgrade") { WorkingDirectory = folder, UseShellExecute = true };
+                using (var installer = Process.Start(start)) { if (installer == null) throw new IOException("Setup failed to start."); }
+                leaving = true;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("  CMD update unavailable. " + Display(ex.Message));
+                Console.Error.WriteLine("  Retry later or use the install command at https://github.com/maxplazmc/Ramwell");
+                return false;
+            }
         }
 
         internal static Row[] Candidates(IEnumerable<Row> tasks, int? id)
@@ -309,18 +457,31 @@ partial class Program
 
         internal static string Parse(string request, out string query)
         {
-            string text = Regex.Replace(request.Trim().TrimEnd('?', '!'), @"\s+", " ").Trim();
+            string text = Regex.Replace(request.Trim(), @"\s+", " ");
+            if (text == "/?" || text == "?") text = "help";
+            text = text.TrimEnd('?', '!').Trim();
             text = Regex.Replace(text, @"^(?:hey ramwell[, ]+)?(?:can you |could you )?(?:please )?", "", RegexOptions.IgnoreCase);
             query = "";
             switch (text.ToLowerInvariant())
             {
-                case "help": case "--help": case "/": case "": case "hi": case "hello": return "help";
+                case "commands": case "-h": case "help": case "--help": case "/": case "": case "hi": case "hello": return "help";
+                case "version": case "--version": case "-v": return "version";
+                case "update": case "update ramwell": case "update cmd": return "update";
+                case "check-update": case "update check": case "check for updates": return "check-update";
+                case "specs": case "system": case "hardware": case "my specs": case "pc specs":
+                case "show specs": case "show me my specs": case "what are my specs": return "specs";
+                case "apps": case "windows": case "open apps": case "list apps": case "show apps": return "apps";
+                case "tasks": case "processes": case "list": return "tasks";
+                case "trusted": return "trusted";
+                case "not trusted": case "untrusted": return "not trusted";
+                case "clear": case "cls": return "clear";
+                case "close": return "apps";
                 case "exit": case "quit": case "bye": return "exit";
                 case "ram": case "memory": case "status": case "how much ram is free":
                 case "how much ram do i have": case "how much memory is left": case "how much ram do i have left":
                 case "how much ram do i have free": case "how much ram is left": case "how is my ram":
                 case "how much ram am i using": case "do i need more ram": case "should i clean my ram": return "status";
-                case "top": case "apps": case "what's using my ram": case "what uses the most ram":
+                case "top": case "what's using my ram": case "what uses the most ram":
                 case "show me the biggest apps": case "what is eating my ram": case "what's eating my ram":
                 case "what uses the most memory": case "what's using the most memory": case "top apps":
                 case "what is using the most ram": case "what's using the most ram": case "what is using my ram": return "top";
@@ -330,12 +491,20 @@ partial class Program
                 case "clean": case "smart clean": case "smart clean my ram": case "clean my ram":
                 case "clean ram": case "ai smart clean": case "free up ram": return "clean";
             }
-            var m = Regex.Match(text, @"^(top|clean|smart clean) (\d{1,10})$", RegexOptions.IgnoreCase);
+            var m = Regex.Match(text, @"^close (?:app )?(.+)$", RegexOptions.IgnoreCase);
+            if (m.Success)
+            {
+                query = m.Groups[1].Value.Trim(' ', '"');
+                int pid;
+                if (Regex.IsMatch(query, @"^\d+$")) return int.TryParse(query, out pid) && pid > 0 ? "close" : "unknown";
+                return Regex.IsMatch(query, @"^[\p{L}\p{N}_.()\[\] +\-]+$") ? "close" : "unknown";
+            }
+            m = Regex.Match(text, @"^(top|clean|smart clean) (\d{1,10})$", RegexOptions.IgnoreCase);
             int number;
             if (m.Success && int.TryParse(m.Groups[2].Value, out number) && number > 0)
             {
                 query = number.ToString();
-                return text.StartsWith("top ", StringComparison.OrdinalIgnoreCase) ? "top" : "clean";
+                return text.StartsWith("top ", StringComparison.OrdinalIgnoreCase) ? (number <= 30 ? "top" : "unknown") : "clean";
             }
             m = Regex.Match(text, @"^(?:what does (.+?) do|how much (?:ram|memory) is (.+?) using|why is (.+?) using so much (?:ram|memory))$", RegexOptions.IgnoreCase);
             if (m.Success)
@@ -350,43 +519,80 @@ partial class Program
             return Regex.IsMatch(text, @"^(find|search) ", RegexOptions.IgnoreCase) ? "find" : "explain";
         }
 
-        bool Execute(string input, bool canPrompt)
+        internal const string HelpText =
+            "  MONITOR\n" +
+            "  status          RAM used and available (ram, memory)\n" +
+            "  specs           CPU, GPU, RAM modules, drives and OS (hardware, system)\n" +
+            "  top [1-30]      Largest apps by combined memory, e.g. top 5\n" +
+            "  watch           Live meter, any key to stop (live)\n\n" +
+            "  PROCESSES\n" +
+            "  apps            Windows you can close (windows, open apps, list apps)\n" +
+            "  tasks           All processes by memory (processes, list)\n" +
+            "  find NAME|PID   Search by name or number (search)\n" +
+            "  explain NAME|PID   Description, label and advice (why, what is)\n" +
+            "  close NAME|PID  Exact app or PID. Confirm with CLOSE and its PID.\n" +
+            "                  Example: close 1234, then type CLOSE 1234 to confirm.\n" +
+            "  protected       Running tasks excluded from cleanup\n" +
+            "  trusted         Tasks you labeled Trusted in the desktop app\n" +
+            "  not trusted     Tasks you labeled Not trusted (untrusted)\n\n" +
+            "  CLEANUP\n" +
+            "  suggestions     Preview up to ten quiet tasks (suggest, advisor)\n" +
+            "  smart clean     Review suggestions after 45+ seconds (clean)\n" +
+            "  clean PID       Review one suggestion. Type TRIM at the prompt.\n\n" +
+            "  RAMWELL CMD\n" +
+            "  version         Show the running build (-v, --version)\n" +
+            "  check-update    Check GitHub only (update check, check for updates)\n" +
+            "  update          Review and install a signed CMD update (update cmd)\n" +
+            "  clear           Clear the console (cls)\n" +
+            "  help            Show all commands (commands, -h, --help, /?, ?)\n" +
+            "  exit            Leave the assistant (quit, bye)\n\n" +
+            "  Try: what does Chrome do?   should I close it?   what are my specs?\n" +
+            "  At the Windows prompt: ramwell specs   ramwell apps   ramwell-uninstall";
+
+        bool Execute(string input, bool canPrompt, bool single = false)
         {
             string query;
             string command = Parse(input, out query);
             switch (command)
             {
                 case "help":
-                    Console.WriteLine("  status             Physical RAM and advice\n" +
-                                      "  top [1-30]         Biggest apps by combined working set\n" +
-                                      "  find NAME or PID   Show matching processes\n" +
-                                      "  explain NAME       Local description and advice. A PID works too.\n" +
-                                      "  protected          Show running protected tasks\n" +
-                                      "  watch              Live meter and walking companion\n" +
-                                      "  suggestions        Preview the local advisor's top ten picks\n" +
-                                      "  smart clean        Review those picks, then confirm or cancel\n" +
-                                      "  clean PID          Review one suggested process\n" +
-                                      "  exit               Stop monitoring and leave the assistant");
+                    Accent("  RAMWELL CMD " + version + "\n\n");
+                    Console.WriteLine(HelpText);
                     return true;
+                case "version": Console.WriteLine("Ramwell CMD " + version); return true;
+                case "check-update": case "update": return UpdateCmd(command == "update", canPrompt);
+                case "specs": Specs(); return true;
+                case "clear": if (interactive) Console.Clear(); return true;
                 case "status": Status(); return true;
                 case "watch": Watch(); return true;
-                case "exit": return true;
+                case "exit": leaving = true; return true;
                 case "unknown":
-                    Console.WriteLine("  I only understand local Ramwell requests. Type help for examples.");
+                    Console.WriteLine("  Unknown command or invalid target. Try top 5, apps, specs or help.");
                     return false;
             }
+            if (command == "apps" || command == "close") nextScan = 0;
             Sample();
             switch (command)
             {
+                case "apps":
+                    Accent("  Windows you can ask to close\n");
+                    PrintRows(current.Where(r => r.CanClose), int.MaxValue);
+                    Console.WriteLine("  Try close PID. Cleanup protection still allows a manual close.");
+                    break;
+                case "tasks": PrintRows(current, int.MaxValue); break;
+                case "trusted": case "not trusted":
+                    PrintRows(current.Where(r => string.Equals(r.Trust, command, StringComparison.OrdinalIgnoreCase)), int.MaxValue);
+                    break;
+                case "close": return CloseWindow(query, canPrompt);
                 case "top": Top(query == "" ? 8 : Math.Min(int.Parse(query), 30)); break;
                 case "find": PrintRows(Find(query)); break;
                 case "explain": Explain(query); break;
                 case "protected":
-                    if (protectionReady) PrintRows(current.Where(r => r.IsProtected));
+                    if (protectionReady) PrintRows(current.Where(r => r.IsProtected), int.MaxValue);
                     else Console.WriteLine("  Unable to read the protected list.");
                     break;
                 case "suggestions": case "clean":
-                    Review(command == "clean", query == "" ? (int?)null : int.Parse(query), canPrompt);
+                    Review(command == "clean", query == "" ? (int?)null : int.Parse(query), canPrompt && !single);
                     break;
             }
             return true;

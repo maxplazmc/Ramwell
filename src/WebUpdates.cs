@@ -18,7 +18,7 @@ partial class Updates {
    throw new ArgumentException("Enter the HTTPS folder containing Ramwell-Setup.exe.");
   return uri;
  }
- static byte[] Fetch(Uri uri,int limit){
+ internal static byte[] Fetch(Uri uri,int limit){
   // Framework 4 builds can otherwise negotiate only legacy protocols.
   ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
   var req=(HttpWebRequest)WebRequest.Create(uri);

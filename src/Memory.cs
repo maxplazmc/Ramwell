@@ -357,7 +357,7 @@ static void View(){
  System.Windows.Automation.AutomationProperties.SetName(B("Pause"),paused?"Resume process list":"Pause process list");
  Get<System.Windows.Shapes.Ellipse>("LiveDot").Fill=Get<TextBlock>("LiveText").Foreground=Get<TextBlock>("PauseGlyph").Foreground=paused?Paint("FFCB80"):(Brush)w.Resources["AccentColor"];
  SummaryLine();results.Refresh();Advice();Label("Heading",(ai?"Suggestions":"Processes"));Label("Rows",table.Items.Count.ToString());
- UpdateEmpty();UpdateGroups();UpdateProtected();
+ UpdateEmpty();UpdateGroups();UpdateProtected();UpdateBiggest();
  Visible("ClearAll",rawQuery.Length!=0||ai||only||trustFilter!="All apps");
  B("Filter").SetResourceReference(Control.BackgroundProperty,only?"ActiveColor":"ButtonColor");
  B("TrustFilter").SetResourceReference(Control.BackgroundProperty,trustFilter=="All apps"?"ButtonColor":"ActiveColor");
@@ -423,9 +423,15 @@ static void ToggleRows(){
  if(!SaveSearchSetting(DensityPath(),dense))Note("Row spacing changed for this session only.");
 }
 sealed class AppTotal:INotifyPropertyChanged {
+ public int Windows;
+ public bool Saved;
+ public Row Target;
+ public Visibility CanRequest {get{return Target!=null?Visibility.Visible:Visibility.Collapsed;}}
+ public string CloseHint {get{return Target==null?"":"Review closing "+Name+" (PID "+Target.Id+")";}}
  public event PropertyChangedEventHandler PropertyChanged;
  public void RefreshFrom(AppTotal source){
-  if(Count==source.Count&&Total==source.Total&&Icon==source.Icon&&Share==source.Share&&Name==source.Name)return;
+  if(Count==source.Count&&Total==source.Total&&Icon==source.Icon&&Share==source.Share&&Name==source.Name&&Windows==source.Windows&&Saved==source.Saved&&Target==source.Target)return;
+  Windows=source.Windows;Saved=source.Saved;Target=source.Target;
   Count=source.Count;Total=source.Total;Icon=source.Icon;Share=source.Share;Name=source.Name;
   if(PropertyChanged!=null)PropertyChanged(this,new PropertyChangedEventArgs(""));
  }
@@ -440,6 +446,24 @@ sealed class AppTotal:INotifyPropertyChanged {
  public string ProtectedAmount{get{return Count==0?"—":Amount;}}
 }
 static bool alpha;
+static string scope="AllGroups";
+static void UpdateBiggest(){
+ if(page!="Tasks")return;
+ var biggest=rows.GroupBy(r=>r.Name,StringComparer.OrdinalIgnoreCase)
+  .Select(g=>new{Name=g.Key,Total=g.Sum(r=>r.MB),Count=g.Count()}).OrderByDescending(g=>g.Total).FirstOrDefault();
+ Visible("Biggest",biggest!=null);
+ if(biggest==null)return;
+ var b=B("Biggest");
+ b.Tag=biggest.Name;
+ Label("BiggestName",biggest.Name);
+ Label("BiggestAmount",biggest.Total>=1024?(biggest.Total/1024).ToString("N1")+" GB":biggest.Total.ToString("N0")+" MB");
+ b.ToolTip="Largest group by RAM · "+biggest.Name+" ("+biggest.Count+" processes)\nView this group in Overview. Shared pages may count more than once.";
+ System.Windows.Automation.AutomationProperties.SetName(b,"View largest group, "+biggest.Name);
+}
+static Row UniqueWindow(IEnumerable<Row> group){
+ var windows=group.Where(r=>r.CanClose).Take(2).ToArray();
+ return windows.Length==1?windows[0]:null;
+}
 static void ShowAppRows(string name){
  ResetFilters();
  Get<TextBox>("Search").Text="="+name;ApplySearch();
@@ -452,15 +476,19 @@ static void UpdateGroups(){
  Visible("GroupHint",raw.Length==0);
  B("ClearGroup").Visibility=raw.Length>0?Visibility.Visible:Visibility.Hidden;
  var all=rows.GroupBy(r=>r.Name,StringComparer.OrdinalIgnoreCase).Select(g=>new AppTotal{
-  Name=g.Key,Count=g.Count(),Total=g.Sum(x=>x.MB),Icon=g.Select(x=>x.Icon).FirstOrDefault(icon=>icon!=null)
+  Name=g.Key,Count=g.Count(),Total=g.Sum(x=>x.MB),Icon=g.Select(x=>x.Icon).FirstOrDefault(icon=>icon!=null),
+  Saved=g.Any(x=>x.IsProtected),Windows=g.Count(x=>x.CanClose),Target=UniqueWindow(g)
  }).ToArray();
  double peak=Math.Max(1,all.Select(a=>a.Total).DefaultIfEmpty().Max());
  foreach(var a in all)a.Share=100*a.Total/peak;
  var selectedNames=new HashSet<string>(rows.Where(x=>MatchesQuery(x,keyword,raw)).Select(x=>x.Name),StringComparer.OrdinalIgnoreCase);
- var list=all.Where(a=>selectedNames.Contains(a.Name));
+ Label("AllNumber",all.Length.ToString());
+ Label("WindowNumber",all.Count(a=>a.Windows>0).ToString());
+ Label("SafeNumber",all.Count(a=>a.Saved).ToString());
+ var list=all.Where(a=>selectedNames.Contains(a.Name)&&(scope=="AllGroups"||(scope=="WindowGroups"?a.Windows>0:a.Saved)));
  var items=(alpha?list.OrderBy(a=>a.Name,StringComparer.OrdinalIgnoreCase):list.OrderByDescending(a=>a.Total).ThenBy(a=>a.Name)).ToList();
  BindTotals(Get<DataGrid>("Groups"),items);
- Label("GroupCount","Process groups   ·   "+items.Count+(paused?"   ·   Paused":""));
+ Label("GroupCount",(scope=="AllGroups"?"Process groups":scope=="WindowGroups"?"Open apps":"Protected groups")+"   ·   "+items.Count+(paused?"   ·   Paused":""));
  Visible("NoGroups",items.Count==0);
  B("GroupSort").Content=alpha?"Name A–Z":"Most RAM ↓";
 }
@@ -505,6 +533,17 @@ static void Tools(TextBox search){
   var item=b==null?null:b.DataContext as AppTotal;
   if(item!=null&&keep.Contains(item.Name))Protect(item.Name);
  }));
+ B("Biggest").Click+=(s,e)=>{var name=B("Biggest").Tag as string;if(!string.IsNullOrEmpty(name))ShowAppRows(name);};
+ string[] scopes={"AllGroups","WindowGroups","SafeGroups"};
+ foreach(var id in scopes){
+  B(id).Tag=id==scope?"active":null;
+  B(id).Click+=(s,e)=>{
+   scope=((Button)s).Name;
+   foreach(var name in scopes)B(name).Tag=name==scope?"active":null;
+   UpdateGroups();
+   var grid=Get<DataGrid>("Groups");if(grid.Items.Count>0)grid.ScrollIntoView(grid.Items[0]);
+  };
+ }
  var appSearch=Get<TextBox>("GroupQuery");
  appSearch.TextChanged+=(s,e)=>UpdateGroups();
  appSearch.GotKeyboardFocus+=(s,e)=>Get<Border>("GroupSearchFrame").SetResourceReference(Border.BorderBrushProperty,"AccentColor");
@@ -514,17 +553,26 @@ static void Tools(TextBox search){
  B("GroupSort").Click+=(s,e)=>{alpha=!alpha;UpdateGroups();};
  var groups=Get<DataGrid>("Groups");
  groups.PreviewKeyDown+=(s,e)=>{
+  if(System.Windows.Input.Keyboard.FocusedElement is Button)return;
   var selected=groups.SelectedItem as AppTotal;
   if(e.Key==System.Windows.Input.Key.Enter&&selected!=null&&!e.IsRepeat){e.Handled=true;ShowAppRows(selected.Name);}
  };
  groups.PreviewMouseDoubleClick+=(s,e)=>{
   if(e.ChangedButton!=System.Windows.Input.MouseButton.Left)return;
   var row=ItemsControl.ContainerFromElement(groups,e.OriginalSource as DependencyObject) as DataGridRow;
-  if(row!=null&&row.Item is AppTotal){e.Handled=true;ShowAppRows(((AppTotal)row.Item).Name);}
+  if(row==null||!(row.Item is AppTotal))return;
+  if(row.IsKeyboardFocusWithin&&System.Windows.Input.Keyboard.FocusedElement is Button)return;
+  e.Handled=true;ShowAppRows(((AppTotal)row.Item).Name);
  };
  groups.AddHandler(Button.ClickEvent,new RoutedEventHandler((s,e)=>{
   var button=e.OriginalSource as Button;
-  if(button!=null&&button.DataContext is AppTotal)ShowAppRows(((AppTotal)button.DataContext).Name);
+  var item=button==null?null:button.DataContext as AppTotal;
+  if(item==null)return;
+  if((string)button.Tag=="closeGroup"){
+   var target=UniqueWindow(rows.Where(r=>String.Equals(r.Name,item.Name,StringComparison.OrdinalIgnoreCase)));
+   if(target==null||target!=item.Target){Note("Window changed. Choose a process in Details.");return;}
+   CloseApp(target);
+  }else ShowAppRows(item.Name);
  }));
  B("CopySpecs").Click+=(s,e)=>{
   if(String.IsNullOrEmpty(specText))return;
@@ -560,9 +608,20 @@ static void DrawUsage(){
  if(snapshot==null)DrawBigChart();
  DrawMiniChart();
 }
+internal static string ComponentText(string field,string value){
+ if(field!="PartNumber"||!value.StartsWith("0x",StringComparison.OrdinalIgnoreCase)||
+    value.Length<10||value.Length>130||value.Length%2!=0)return value;
+ var result=new StringBuilder();
+ for(int i=2;i<value.Length;i+=2){
+  byte part;
+  if(!Byte.TryParse(value.Substring(i,2),System.Globalization.NumberStyles.HexNumber,System.Globalization.CultureInfo.InvariantCulture,out part)||part<32||part>126)return value;
+  result.Append((char)part);
+ }
+ return result.ToString().Trim().Length>=4?result.ToString().Trim():value;
+}
 static string Query(string cls,params string[] fields){
  try{using(var q=new ManagementObjectSearcher("SELECT "+string.Join(",",fields)+" FROM Win32_"+cls))using(var items=q.Get()){
- return string.Join("\n",items.Cast<ManagementObject>().Select(o=>string.Join("   ·   ",fields.Where(f=>o[f]!=null).Select(f=>f=="Capacity"||f=="Size"?((Convert.ToDouble(o[f])/1073741824).ToString("0.#")+" GB"):f=="ConfiguredClockSpeed"?o[f]+" MT/s":f=="NumberOfCores"?o[f]+" cores":f=="NumberOfLogicalProcessors"?o[f]+" threads":f=="CurrentRefreshRate"?o[f]+" Hz":Convert.ToString(o[f]).Trim()))));
+ return string.Join("\n",items.Cast<ManagementObject>().Select(o=>string.Join("   ·   ",fields.Where(f=>o[f]!=null).Select(f=>f=="Capacity"||f=="Size"?((Convert.ToDouble(o[f])/1073741824).ToString("0.#")+" GB"):f=="ConfiguredClockSpeed"?o[f]+" MT/s":f=="NumberOfCores"?o[f]+" cores":f=="NumberOfLogicalProcessors"?o[f]+" threads":f=="CurrentRefreshRate"?o[f]+" Hz":ComponentText(f,Convert.ToString(o[f]).Trim())))));
  }}catch{return "Unavailable";}
 }
 static Dictionary<string,string> Hardware(){
