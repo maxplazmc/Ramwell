@@ -4,7 +4,7 @@
 
 Ramwell shows which apps are using your memory and helps you decide whether to free any of it. Its local RAM advisor checks background activity on your PC. Smart clean can trim memory while your apps stay open.
 
-This repository contains the **2.4.0 Windows x64 Free edition**. It includes the C# and WPF source, interface artwork, build script, and tests. The website may offer a different installer version. Ramwell Premium and the macOS preview are separate projects.
+This repository contains the **2.4.1 Windows x64 Free edition**. It includes the C# and WPF source, interface artwork, build script, and tests. The website may offer a different installer version. Ramwell Premium and the macOS preview are separate projects.
 
 **Personal use only.** You can read the source and build and run it privately for personal, noncommercial use. Commercial use and redistribution require separate permission. See the [Ramwell Free license](LICENSE) for details, including GitHub forks.
 
@@ -13,14 +13,16 @@ This repository contains the **2.4.0 Windows x64 Free edition**. It includes the
 On **Windows 11 x64**, open **Command Prompt** (search for `cmd` in Start). Paste this whole line and press Enter. You can run it from any folder without administrator access.
 
 ```bat
-curl.exe -q -fsS https://raw.githubusercontent.com/maxplazmc/Ramwell/47c2d869489d9ed5a6c2cc0bdc264b12bb5d9410/install.cmd -o "%TEMP%\Ramwell-CMD-Setup.cmd" && "%TEMP%\Ramwell-CMD-Setup.cmd"
+curl.exe -q -fsS https://raw.githubusercontent.com/maxplazmc/Ramwell/0769b2039feec12c58726ff777111a4bc5b7f1ea/install.cmd -o "%TEMP%\Ramwell-CMD-Setup.cmd" && "%TEMP%\Ramwell-CMD-Setup.cmd"
 ```
 
-**Upgrading from 2.3.0?** Exit every Ramwell CMD session, run the line above once in Command Prompt, then type `version` in the assistant. It should say `2.4.0`. For future releases, run `ramwell update` in Command Prompt or `update` inside Ramwell.
+**Prefer a double-click?** Open [install.cmd](https://github.com/maxplazmc/Ramwell/blob/0769b2039feec12c58726ff777111a4bc5b7f1ea/install.cmd), click **Download raw file**, then double-click the saved file. No PowerShell variables are needed.
+
+**Already installed?** Close other Ramwell CMD sessions. On 2.4.0 or newer, run `ramwell update` in Command Prompt or `update` inside Ramwell. Type `UPDATE` when prompted. On 2.3.0, exit all sessions and use the installer above once. Type `version` to check for `2.4.1`.
 
 The assistant opens after installation. At `ramwell >`, try `top 5` or `watch`. Type `exit` to leave. Next time, open a **new Command Prompt** and type **`ramwell`**. For a single report, run `ramwell status`.
 
-The [installer](https://github.com/maxplazmc/Ramwell/blob/47c2d869489d9ed5a6c2cc0bdc264b12bb5d9410/install.cmd) downloads a [specific Free source revision](https://github.com/maxplazmc/Ramwell/tree/8493e63910c256bb140924b2309e325303808aa5) and Microsoft WebView2 from NuGet, checks their SHA-256 hashes and builds the console locally. It adds `%LOCALAPPDATA%\Programs\Ramwell CMD` to your user PATH. It leaves the desktop app alone and runs only when you open it.
+The [installer](https://github.com/maxplazmc/Ramwell/blob/0769b2039feec12c58726ff777111a4bc5b7f1ea/install.cmd) downloads a [specific Free source revision](https://github.com/maxplazmc/Ramwell/tree/f02143dad64db82fc63875600033f307f3a35aea) and Microsoft WebView2 from NuGet, checks their SHA-256 hashes and builds the console locally. It adds `%LOCALAPPDATA%\Programs\Ramwell CMD` to your user PATH. It leaves the desktop app alone and runs only when you open it.
 
 - **If Windows cannot find the command**, close all Windows Terminal windows and reopen Command Prompt. You can also run `"%LOCALAPPDATA%\Programs\Ramwell CMD\ramwell.exe"` directly.
 - **To reinstall**, exit Ramwell CMD and run the line above again.
@@ -43,7 +45,8 @@ Run `ramwell` after installing or open **Ramwell CMD.cmd** from the extracted ZI
 | `status` or `top 5` | System RAM or the five largest app groups. Shared pages may be counted more than once. |
 | `specs` | Windows version, processor, graphics, RAM modules, motherboard, firmware and storage. |
 | `apps` or `tasks` | List closable app windows or all processes, sorted by memory. |
-| `close 1234` or `close chrome` | Check the exact window and type `CLOSE 1234` using the PID shown to confirm. Press Enter to cancel. |
+| `close` or `close chr` | Choose an app by number or filter by name. You can also use `close chrome` or `close 1234` for an exact name or PID. |
+| `end` or `end 1234` | Review one eligible background process. Type `END` to stop just that process immediately. |
 | `trusted` or `not trusted` | Running processes with your desktop trust labels. |
 | `find chrome` or `explain 1234` | Matching tasks or a local explanation of one process ID. |
 | `watch` | A live meter and a walking companion. Press any key to return. |
@@ -57,7 +60,9 @@ Run `ramwell` after installing or open **Ramwell CMD.cmd** from the extracted ZI
 
 The assistant recognizes memory-related phrases locally. It uses Ramwell's activity model, runs no shell commands from your input, and sends no questions online. It samples while the prompt is open. Give it at least 45 quiet seconds to learn. Only eligible background tasks using at least 64 MiB can be suggested. A trim can briefly slow down an app as memory reloads. Smart clean keeps apps open.
 
-Only `close` sends a normal Windows close request. Save your work first. The app can ask you to save, minimize to the tray or stay open. For multiple matches, use the window PID from `apps`. System tasks, unverified windows and background helpers are excluded. Cleanup protection allows a separate manual close.
+**Closing an app** — Save your work first. Type `close`, pick a number, then type `Y` to ask the app to quit. If it stays open or leaves verified helpers running, check for save prompts and review the list. Type `END` to stop the listed processes immediately, or press Enter to leave them running. Forced exits can lose unsaved work.
+
+**Ending one background process** — Type `end` and choose a number or filter by name. Use `N` and `B` to change pages. Outside the menu a number is a PID. The single-process menu skips protected, system and unverified tasks. Cleanup protection still allows a separate manual app close. The app review checks for helpers in the app folder using their parent chain. Independent copies and unrelated services may stay open.
 
 CMD only contacts GitHub when you ask for an update check. It verifies a signed version and installer hash before launching setup. Setup downloads the pinned source and WebView2 package and installs CMD in your user profile. A ZIP build stays in its original folder.
 
