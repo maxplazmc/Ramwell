@@ -55,7 +55,8 @@ partial class Program {
   recentAnswers.Remove(name);
   return null;
  }
- // Let fast catalog responses avoid creating a browser. Fallbacks share one overall deadline.
+ // Prefer a verified overview when requested. A fast catalog match should
+ // still be available on timeout, without cancelling the browser early.
  static async Task<string> RaceAnswers(Func<CancellationToken,Task<string>> find,Func<CancellationToken,Task<string>> read,CancellationToken cancel,int deadline){
   using(var current=CancellationTokenSource.CreateLinkedTokenSource(cancel)){
    var token=current.Token;
@@ -63,23 +64,13 @@ partial class Program {
    try{
     token.ThrowIfCancellationRequested();
     var catalog=SafeResult(StartProvider(find,token));
-    await Task.WhenAny(catalog,Task.Delay(Math.Min(450,deadline),token),limit);
-    token.ThrowIfCancellationRequested();
-    if(catalog.IsCompleted&&UsableAnswer(await catalog))return await catalog;
-    if(limit.IsCompleted)return "Lookup unavailable.";
     var overview=SafeResult(StartProvider(read,token));
-    var first=await Task.WhenAny(catalog,overview,limit);
+    await Task.WhenAny(overview,limit);
     token.ThrowIfCancellationRequested();
-    if(first==limit)return "Lookup unavailable.";
-    string result=await (first==catalog?catalog:overview);
-    if(UsableAnswer(result))return result;
-    var other=first==catalog?overview:catalog;
-    await Task.WhenAny(other,limit);
+    if(overview.IsCompleted&&UsableAnswer(await overview))return await overview;
+    await Task.WhenAny(catalog,limit);
     token.ThrowIfCancellationRequested();
-    if(!other.IsCompleted)return "Lookup unavailable.";
-    var alternative=await other;
-    if(UsableAnswer(alternative))return alternative;
-    return await catalog??"Lookup unavailable.";
+    return catalog.IsCompleted?(await catalog??"Lookup unavailable."):"Lookup unavailable.";
    }finally{current.Cancel();}
   }
  }
@@ -87,9 +78,18 @@ partial class Program {
   token.ThrowIfCancellationRequested();
   return await start(token);
  }
- static Task<string> FindAnswer(Window owner,Panel panel,string query,CancellationToken cancel){
-  return RaceAnswers(token=>Task.Run(()=>AppLookup.Find(query,token),token),
-   token=>GoogleOverview(owner,panel,query,token),cancel,12000);
+ static Task<string> FindAnswer(Window owner,Panel panel,string query,CancellationToken cancel,string recent){
+#if UI_TEST
+  ++testLookups;
+  if(testLookup!=null)return testLookup(query);
+#endif
+  return RaceAnswers(token=>recent==null?Task.Run(()=>AppLookup.Find(AppLookup.Query(query)??query,token),token):Task.FromResult(recent),
+   token=>GoogleOverview(owner,panel,query,token),cancel,17500);
+ }
+ static string ProcessQuery(string name){
+  // A product alias such as Steam can hide what SteamWebHelper actually does.
+  if(AppLookup.Query(name)==null)return null;
+  return System.Text.RegularExpressions.Regex.Replace(name.Trim(),@"\.exe$","",System.Text.RegularExpressions.RegexOptions.IgnoreCase);
  }
  static string UnknownSummary(string state,bool hasWindow){
   if(state=="Reserved")return "Ramwell could not identify this task. It is excluded from cleanup. The name alone does not tell us whether it belongs to Windows.";
@@ -103,7 +103,7 @@ partial class Program {
   string name=r.Name,path=r.ImagePath;int pid=r.Id;long started=r.Start;DateTime observed=r.Seen;
   bool optional;string reason=CloseAdvice(r,out optional),related=ProcessContext(r);
   bool hasWindow=r.HasWindow;
-  string state=r.State,usage=r.MB.ToString("N1")+" MB",query=AppLookup.Query(name);
+  string state=r.State,usage=r.MB.ToString("N1")+" MB",query=ProcessQuery(name);
   string localStatus=r.Eligible&&r.Seen!=default(DateTime)&&!r.Refilled?ReasonFor(r):"";
   if(r.Eligible&&r.Streak>0&&!r.Suggested&&!r.Rising&&!r.Refilled&&r.MB>=64&&(r.Seen-r.LastTrim).TotalMinutes>=10){
    int seconds=(int)Math.Max(0,(r.Seen-r.QuietSince).TotalSeconds);
@@ -144,9 +144,15 @@ partial class Program {
   text(body,reason,14,white);
   if(!String.IsNullOrEmpty(localStatus))text(body,localStatus,13,muted);
   body.Children.Add(new Border{Height=1,Background=rule,Margin=new Thickness(0,15,0,12)});
-  var consent=new CheckBox{Content="Automatically look up unfamiliar processes",IsChecked=ReadSearchSetting(LookupPreference()),Foreground=white,Margin=new Thickness(0,0,0,4)};
+  var consent=new CheckBox{Content="Get a Google AI Overview for each process I open",IsChecked=ReadSearchSetting(LookupPreference()),Foreground=white,Margin=new Thickness(0,0,0,4)};
   body.Children.Add(consent);
-  var note=text(body,"When you open this panel, online lookup can send the process name to Google, winget.run and Wikipedia. File paths stay local. A match cannot verify the file.",12,muted);
+  var prefs=new DockPanel{Margin=new Thickness(0,2,0,3)};
+  var clear=button("Clear saved");clear.FontSize=12;clear.Padding=new Thickness(10,4,10,4);
+  clear.ToolTip="Remove all saved process overviews from this Windows account";
+  DockPanel.SetDock(clear,Dock.Right);prefs.Children.Add(clear);
+  var remember=new CheckBox{Content="Remember Google overviews on this PC",IsChecked=!ReadSearchSetting(OverviewStore.Disabled),Foreground=white,VerticalAlignment=VerticalAlignment.Center};
+  prefs.Children.Add(remember);body.Children.Add(prefs);
+  var note=text(body,"Saved reviews open offline. A new search sends the app name to Google, winget.run and Wikipedia. Paths stay local. A name match cannot verify the file.",12,muted);
   var alternateSearch=button("");
   alternateSearch.Visibility=Visibility.Collapsed;alternateSearch.HorizontalAlignment=HorizontalAlignment.Left;
   alternateSearch.Margin=new Thickness(0,6,0,0);
@@ -154,50 +160,104 @@ partial class Program {
   body.Children.Add(alternateSearch);
   var status=text(body,"",13,accent);status.Visibility=Visibility.Collapsed;
   var actions=new DockPanel{Margin=new Thickness(0,13,0,0)};body.Children.Add(actions);
-  var web=button("Look up online");web.IsEnabled=false;actions.Children.Add(web);
+  const string lookupLabel="AI Overview";
+  var web=button(lookupLabel);web.IsEnabled=false;actions.Children.Add(web);
   var google=button("Google ↗");google.Margin=new Thickness(8,0,0,0);actions.Children.Add(google);
   var done=button("Done");done.Padding=new Thickness(23,8,23,8);done.Background=accent;done.Foreground=Paint("0A1522");done.IsCancel=true;done.IsDefault=true;done.HorizontalAlignment=HorizontalAlignment.Right;
   done.Click+=(s,e)=>dlg.Close();actions.Children.Add(done);
   var cancel=new CancellationTokenSource();CancellationTokenSource pending=null;
-  var token=cancel.Token;bool ready=false,auto=false;
+  var token=cancel.Token;bool ready=false;
   Identity info=null;
+  string localSource=source.Text,localSummary=summary.Text,activeQuery=query,alternative=null;
+  OverviewStore.Entry saved=null;
   bool allowed=OfferGoogle(UnknownProcess,query);
   web.Visibility=google.Visibility=allowed?Visibility.Visible:Visibility.Collapsed;
   if(!allowed)note.Text="Online search is unavailable for this process name. No details have been sent.";
   if(allowed){
-   web.ToolTip="Search for “"+query+"”";
+   web.ToolTip="Read Google's AI Overview for “"+query+"” here. If unavailable, try the app catalog and Wikipedia.";
    google.ToolTip="Open the search in your default browser";
   }
   Action<string> say=value=>{status.Text=value;status.Visibility=value.Length==0?Visibility.Collapsed:Visibility.Visible;};
+  Action updateButtons=()=>{
+   clear.IsEnabled=ready&&pending==null&&System.IO.File.Exists(OverviewStore.FileName);
+   remember.IsEnabled=ready&&pending==null;
+   web.Content=pending!=null?"Cancel lookup":saved!=null?"Refresh overview":lookupLabel;
+   web.ToolTip=(saved!=null?"Refresh":"Check")+" Google AI Overview for “"+activeQuery+"”";
+  };
+  Action<string> showSaved=message=>{
+   source.Text="GOOGLE AI OVERVIEW   /   SAVED "+new DateTime(saved.Utc,DateTimeKind.Utc).ToLocalTime().ToString("d MMM yyyy");
+   summary.Text=ShortReply(saved.Answer,localSummary);
+   say(message);
+   updateButtons();
+  };
+  Func<string,bool> recall=term=>{
+   if(term==null||!allowed||remember.IsChecked!=true)return false;
+   var entry=OverviewStore.Find(OverviewStore.Key(name,path,term),term,DateTime.UtcNow);
+   if(entry==null)return false;
+   saved=entry;activeQuery=term;showSaved("");return true;
+  };
+  Action restoreLocal=()=>{
+   saved=null;activeQuery=query;
+   if(ready){source.Text=localSource;summary.Text=localSummary;}
+   updateButtons();
+  };
   Func<string,bool,Task> lookup=async (lookupName,useRecent)=>{
    if(!ready||!allowed||!dlg.IsVisible||token.IsCancellationRequested||pending!=null)return;
    var request=CancellationTokenSource.CreateLinkedTokenSource(token);
    pending=request;
-   alternateSearch.IsEnabled=false;web.Content="Cancel lookup";
-   say("Looking up “"+lookupName+"”…");
+   alternateSearch.IsEnabled=false;updateButtons();
+   say("Checking Google AI Overview for “"+lookupName+"”…");
    try{
-    string previous=RecallAnswer(lookupName);
-    string answer=useRecent?previous:null;
-    bool reused=answer!=null;
-    if(answer==null)answer=await FindAnswer(dlg,body,lookupName,request.Token);
+    string previous=useRecent?RecallAnswer(lookupName):null;
+    string answer=await FindAnswer(dlg,body,lookupName,request.Token,previous);
+    bool reused=previous!=null&&previous==answer;
     request.Token.ThrowIfCancellationRequested();
     if(!dlg.IsVisible)return;
-    if(!UsableAnswer(answer)&&previous!=null){answer=previous;reused=true;}
+    bool fromGoogle=UsableAnswer(answer)&&answer.StartsWith(OverviewStore.Prefix,StringComparison.Ordinal);
+    if(!fromGoogle&&saved!=null){showSaved("No new Google overview was available. Your saved review is unchanged.");return;}
     if(UsableAnswer(answer)){
-     if(!reused)RememberAnswer(lookupName,answer);
+     if(!fromGoogle&&!reused)RememberAnswer(lookupName,answer);
+     if(fromGoogle&&remember.IsChecked==true){
+      var now=DateTime.UtcNow;
+      string id=OverviewStore.Key(name,path,lookupName);
+      if(OverviewStore.Save(id,lookupName,answer,now)){
+       saved=new OverviewStore.Entry{Answer=answer,Id=id,Utc=now.Ticks};activeQuery=lookupName;
+       recentAnswers.Remove(lookupName);
+       showSaved("");return;
+      }
+     }
      source.Text="POSSIBLE MATCH   /   "+answer.Substring(0,answer.IndexOf('\n'));
      summary.Text=ShortReply(answer,info.Text);
-     say(reused?"Showing a recent result from this session. Use Look up online to check again.":"");
-    }else say(answer!=null&&answer.StartsWith("Lookup unavailable")?"Online sources are unavailable. Your local details are still here.":"No clear online match. Your local details are still here.");
+     say(fromGoogle?(remember.IsChecked==true?"Could not save this answer. It is shown here only.":""):
+      reused?"Showing a recent catalog result. Choose AI Overview to check again.":
+      "No matching Google AI Overview was available. Showing an alternate source.");
+    }else say(answer!=null&&answer.StartsWith("Lookup unavailable")?"Online lookup unavailable. Try again or open Google.":"No matching overview or catalog result. Try Google or check the file details.");
    }catch(OperationCanceledException){if(dlg.IsVisible)say("Lookup canceled.");}
    catch(Exception){if(dlg.IsVisible)say("Could not finish this lookup. You can retry.");}
    finally{
     request.Dispose();pending=null;
-    if(dlg.IsVisible){web.Content="Look up online";alternateSearch.IsEnabled=true;}
+    if(dlg.IsVisible){updateButtons();alternateSearch.IsEnabled=true;}
    }
   };
   dlg.Closed+=(s,e)=>{cancel.Cancel();cancel.Dispose();};
-  web.Click+=async(s,e)=>{if(pending!=null){pending.Cancel();return;}await lookup(query,false);};
+  web.Click+=async(s,e)=>{if(pending!=null){pending.Cancel();return;}await lookup(activeQuery,false);};
+  remember.Click+=(s,e)=>{
+   if(!SaveSearchSetting(OverviewStore.Disabled,remember.IsChecked!=true)){
+    remember.IsChecked=!ReadSearchSetting(OverviewStore.Disabled);say("Could not save that preference.");return;
+   }
+   if(remember.IsChecked!=true){
+    restoreLocal();say("Saved answers are paused. Clear saved removes them from this PC.");
+   }else if(ready){
+    if(!recall(query)&&!recall(alternative))say("New Google overviews will be saved on this PC.");
+   }
+  };
+  clear.Click+=(s,e)=>{
+   if(MessageBox.Show(dlg,"Remove all saved Google overviews from this Windows account?","Clear saved overviews",
+     MessageBoxButton.OKCancel,MessageBoxImage.Question,MessageBoxResult.Cancel)!=MessageBoxResult.OK)return;
+   if(!OverviewStore.Clear()){say("Could not clear saved reviews. Please try again.");return;}
+   recentAnswers.Clear();restoreLocal();say("Saved reviews cleared.");
+  };
+  updateButtons();
   google.Click+=(s,e)=>{
    try{Process.Start(new ProcessStartInfo(GoogleUrl(query)){UseShellExecute=true});}
    catch(Exception){say("Could not open the default browser.");}
@@ -209,10 +269,12 @@ partial class Program {
     consent.IsChecked=ReadSearchSetting(LookupPreference());
     note.Text="Could not save your choice. Check the Ramwell settings folder.";return;
    }
-   if(enabled&&auto)await lookup(query,true);
+   if(enabled&&saved==null)await lookup(query,true);
   };
   dlg.Loaded+=async(s,e)=>{
    done.Focus();
+   // Show the saved definition immediately, even if service discovery takes time.
+   recall(query);
    try{
     var reading=Task.Run(()=>LocalIdentity(name,path));
     var finished=await Task.WhenAny(reading,Task.Delay(1800,token));
@@ -221,11 +283,13 @@ partial class Program {
    }
    catch(Exception){info=new Identity{Source="Local check",Text=UnknownProcess,Uncertain=true};}
    if(token.IsCancellationRequested)return;
-   source.Text=info.Source.ToUpperInvariant();
-   summary.Text=info.Text==UnknownProcess?UnknownSummary(state,hasWindow):info.Text;
+   localSource=info.Source.ToUpperInvariant();
+   localSummary=info.Text==UnknownProcess?UnknownSummary(state,hasWindow):info.Text;
+   if(saved==null){source.Text=localSource;summary.Text=localSummary;}
    string details=IdentityDetails(info);
    if(details.Length>0){evidence.Text="File reports  ·  "+details;evidence.Visibility=Visibility.Visible;}
-   var alternative=AlternateProduct(info,query);
+   alternative=AlternateProduct(info,query);
+   if(saved==null)recall(alternative);
    if(allowed&&alternative!=null){
     alternateSearch.IsEnabled=false;
     alternateSearch.Visibility=Visibility.Visible;
@@ -233,7 +297,7 @@ partial class Program {
     alternateSearch.ToolTip="Look up “"+alternative+"” online only when you click";
     alternateSearch.Click+=async(s2,e2)=>await lookup(alternative,false);
    }
-   bool host=KeyName(name)=="svchost",serviceExplained=false;
+   bool host=KeyName(name)=="svchost";
    if(host||(info.Uncertain&&(state=="Reserved"||state=="Protected"||KeyName(name).Contains("service")))){
     var task=Task.Run(()=>ServiceNames(pid,started,!host,name,observed));
     if(await Task.WhenAny(task,Task.Delay(2000,token))==task&&!token.IsCancellationRequested){
@@ -241,17 +305,19 @@ partial class Program {
      if(names.Length>0){
       services.Text="Running services  ·  "+names;services.Visibility=Visibility.Visible;
       if(info.Text==UnknownProcess||(info.Uncertain&&!host&&names.Contains(" — "))){
-       source.Text="WINDOWS SERVICE DETAILS";
-       summary.Text="Windows lists the following services for this process.";
-       services.Text=names;serviceExplained=names.Contains(" — ");
+       localSource="WINDOWS SERVICE DETAILS";
+       localSummary="Windows lists the following services for this process.";
+       if(saved==null){source.Text=localSource;summary.Text=localSummary;}
+       services.Text=names;
       }
      }
     }
    }
    if(token.IsCancellationRequested)return;
    ready=true;web.IsEnabled=allowed;alternateSearch.IsEnabled=true;
-   auto=info.Uncertain&&allowed&&!serviceExplained;
-   if(auto&&consent.IsChecked==true)await lookup(query,true);
+   updateButtons();
+   if(!allowed||saved!=null)return;
+   if(consent.IsChecked==true)await lookup(query,true);
   };
   dlg.ShowDialog();
  }

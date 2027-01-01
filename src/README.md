@@ -5,7 +5,7 @@ The [shared build script](../Build%20and%20Run.cmd) compiles the desktop and con
 | Area | Files |
 | --- | --- |
 | Monitoring and advice | Memory.cs, Intelligence.cs, Session.cs |
-| Process descriptions | About.cs, Identification.cs, AppLookup.cs, ProcessDialog.cs |
+| Process descriptions | About.cs, Identification.cs, AppLookup.cs, ProcessDialog.cs, OverviewStore.cs |
 | Protection and closing apps | Trust.cs, Close.cs, Memory.cs |
 | Charts, appearance and tutorial | Graph.cs, Themes.cs, Modes.cs, Tutorial.cs |
 | Seasonal scenes and artwork | Ambient.cs, Art.cs, Worlds.cs, PNG and ICO resources |

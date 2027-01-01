@@ -115,7 +115,9 @@ partial class Program {
 #if UI_TEST
   return Path.GetFullPath("mock-search-preference.txt");
 #else
-  return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Ramwell","automatic-process-search.txt");
+  // Looking up every opened process has a different scope from the old
+  // unknown-only switch. Do not expand an existing user's opt-in implicitly.
+  return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Ramwell","free-process-search-all.txt");
 #endif
  }
  static bool ReadSearchSetting(string fileName){
@@ -142,25 +144,31 @@ partial class Program {
  }
  // Read only an explicitly labelled overview, never ordinary result snippets.
  const string ReadOverview=@"(()=>{
- const label=[...document.querySelectorAll('h1,h2,h3,[role=heading],[aria-label=""AI Overview""]')]
- .find(e=>e.getClientRects().length && /^AI Overview$/i.test((e.innerText||e.getAttribute('aria-label')||'').trim()));
- if(!label)return '';
+ const labels=[...document.querySelectorAll('h1,h2,h3,[role=heading],[aria-label=""AI Overview""]')];
+ for(const label of labels){
+ if(!label.getClientRects().length || label.closest('[aria-hidden=true],nav,a,button') ||
+     ![label.innerText,label.getAttribute('aria-label')].some(s=>/^AI Overview$/i.test((s||'').trim())))continue;
  let box=label;
  for(let i=0;i<10 && box.parentElement;i++){
    box=box.parentElement;
-   if(box.matches('main,body,#search,#rso,[role=main]') || box.querySelector('a h3,form'))break;
-   const blocks=[...box.querySelectorAll('p,li,[data-snhf]')].filter(e=>!e.closest('a,button,[aria-hidden=true]')&&e.getClientRects().length);
-   const lines=blocks.filter(e=>!blocks.some(parent=>parent!==e&&parent.contains(e))).map(e=>e.innerText.trim());
+   if(box.matches('main,body,#search,#rso,[role=main]') || box.querySelector('a h3,h3 a,form,[data-sokoban-container]'))break;
+   // Google can render the introductory definition as a plain div, before
+   // a list of secondary facts. Read in display order, including that div.
    const raw=box.innerText.split(/AI Overview\s*/i)[1]||'';
-   const text=lines.length?lines.join(' '):raw.split(/\n/).map(t=>t.trim()).filter(Boolean).join(' ');
+   const text=raw.split(/\n(?:People also ask|Web results|Related searches|Sources|Learn more|Show more|AI can make mistakes)\b/i)[0]
+     .split(/\n/).map(t=>t.trim()).filter(t=>t && !/^(?:Listen|Copy|Share|Generating[.…]*|\+\d+|\d+ sources?)$/i.test(t)).join(' ');
    if(text.length>=35 && /[.!?](?:\s|$)/.test(text))return text.slice(0,1800);
- }
+ }}
  return '';
  })()";
  static string OverviewText(string query,string raw){
   if(String.IsNullOrWhiteSpace(raw)||String.IsNullOrWhiteSpace(query))return null;
   var rx=System.Text.RegularExpressions.RegexOptions.IgnoreCase;
-  var clean=System.Text.RegularExpressions.Regex.Replace(raw,@"[\s\p{Cf}\p{Cc}]+"," ").Trim();
+  // Accessibility annotations and citation markers are sometimes interleaved
+  // with the definition. Normalize those before testing sentence boundaries.
+  var plain=System.Text.RegularExpressions.Regex.Replace(raw,@"\[(?:highlight\s+(?:start|end)|\d+(?:,\s*\d+)*)\]"," ",rx);
+  var clean=System.Text.RegularExpressions.Regex.Replace(plain,@"[\s\p{Cf}\p{Cc}]+"," ").Trim();
+  clean=System.Text.RegularExpressions.Regex.Replace(clean,@" +(?=[.,!?])","");
   string term=@"(?<![\p{L}\p{N}])"+System.Text.RegularExpressions.Regex.Escape(query)+@"(?![\p{L}\p{N}])";
   // Match exact words and aliases such as MyCaptureTool vs My Capture Tool.
   string splitName=System.Text.RegularExpressions.Regex.Replace(query,@"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])"," ");
@@ -168,14 +176,18 @@ partial class Program {
   if(pieces.Length>1&&pieces.Length<=8&&pieces.All(p=>p.Length>=2)){
    string variant=String.Join(@"[ _-]*",pieces.Select(p=>System.Text.RegularExpressions.Regex.Escape(p)));
    term=@"(?<![\p{L}\p{N}])"+variant+@"(?![\p{L}\p{N}])";
+  }else if(System.Text.RegularExpressions.Regex.IsMatch(query,@"^[a-z0-9]{8,32}$")){
+   // A lower-case executable may be written as two words in the overview.
+   var alternatives=Enumerable.Range(3,query.Length-5).Select(n=>query.Substring(0,n)+"[ _-]"+query.Substring(n));
+   term=@"(?<![\p{L}\p{N}])(?:"+query+"|"+String.Join("|",alternatives)+@")(?![\p{L}\p{N}])";
   }
   foreach(var line in AppLookup.Sentences(clean)){
    if(!AppLookup.Descriptive(line))continue;
    if(!System.Text.RegularExpressions.Regex.IsMatch(line,@"[^.\s…][.!?]$")||
       System.Text.RegularExpressions.Regex.IsMatch(line,@"\b(that|which|and|or|the|to|for|with|of|is|a|an|in|by|such as|e\.g|i\.e|Inc|Ltd|Corp)\.$",rx))continue;
    if(line.Length<35||line.Length>420||!System.Text.RegularExpressions.Regex.IsMatch(line,term,rx))continue;
-   if(!System.Text.RegularExpressions.Regex.IsMatch(line,@"\b(is|are|was|runs|provides|enables|supports|uses|displays|handles|manages|lets|helps|allows|records|monitors|powers|controls|serves|connects|performs|belongs|comes|works|acts|developed|designed)\b",rx))continue;
-   if(!System.Text.RegularExpressions.Regex.IsMatch(line,@"\b(process|program|application|app|service|executable|driver|software|component|utility|helper|Windows|tool|client)\b",rx))continue;
+   if(!System.Text.RegularExpressions.Regex.IsMatch(line,@"\b(is|are|was|runs|provides|enables|supports|uses|displays|handles|manages|lets|helps|allows|records|captures|monitors|powers|controls|serves|connects|performs|belongs|comes|works|acts|developed|designed)\b",rx))continue;
+   if(!System.Text.RegularExpressions.Regex.IsMatch(line,@"\b(process|program|application|app|service|executable|driver|software|component|utility|helper|Windows|tool|client|file manager|browser|editor)\b",rx))continue;
    if(System.Text.RegularExpressions.Regex.IsMatch(line,@"https?:|www\.|click|download|disable|uninstall|delete|password|safe to|malware|virus|end task|powershell|cmd\.exe",rx))continue;
    return "Google AI Overview\n"+line;
   }
@@ -213,7 +225,13 @@ partial class Program {
    core.NewWindowRequested+=(o,e)=>e.Handled=true;
    var ready=new TaskCompletionSource<bool>();
 #if UI_TEST
-   if(query=="FixtureApp"){
+   if(query=="FixtureMenu"){
+    core.NavigationCompleted+=(o,e)=>ready.TrySetResult(e.IsSuccess);
+    core.NavigateToString("<section><div role='heading'>AI Overview</div><div>FixtureMenu is [Highlight start] a Windows program for capturing screenshots [Highlight end] .&#8288;</div><ul><li>Supports a long list of shortcuts for switching views.</li></ul></section>");
+   }else if(query=="FixtureOutside"){
+    core.NavigationCompleted+=(o,e)=>ready.TrySetResult(e.IsSuccess);
+    core.NavigateToString("<main><section><h2>AI Overview</h2><div>Loading</div></section><div><p>FixtureOutside is a Windows utility for editing documents.</p></div></main>");
+   }else if(query=="FixtureApp"){
     core.NavigationCompleted+=(o,e)=>ready.TrySetResult(e.IsSuccess);
     core.NavigateToString("<section><h2>AI Overview</h2><p>FixtureApp is a Windows application that</p><p id='rest'></p><script>setTimeout(()=>document.getElementById('rest').textContent='helps in creating music.',500)</script></section>");
    }else{
@@ -233,7 +251,7 @@ partial class Program {
    await Task.Yield();
    if(await Task.WhenAny(ready.Task,Task.Delay(6500,stop))!=ready.Task||!ready.Task.Result)return null;
    await Task.Yield();
-   for(int i=0;i<12;i++){
+   for(int i=0;i<46;i++){
     stop.ThrowIfCancellationRequested();
     var script=core.ExecuteScriptAsync(ReadOverview);
     await AwaitBrowser(script,stop);
@@ -241,6 +259,19 @@ partial class Program {
     stop.ThrowIfCancellationRequested();
     var match=OverviewText(query,new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<string>(json));
     if(match!=null)return match;
+    if(i==23){
+     // A single shorter search can yield an overview for an obscure executable.
+     // Only retry after a normal results page, never a challenge or consent page.
+     var results=core.ExecuteScriptAsync("!!document.querySelector('#search a h3,#rso a h3') && !document.querySelector('form[action*=sorry],iframe[src*=recaptcha]')");
+     await AwaitBrowser(results,stop);
+     if(await results!="true"||!dlg.IsVisible)return null;
+     stop.ThrowIfCancellationRequested();
+     ready=new TaskCompletionSource<bool>();
+     string shorter="What is "+query+(query.Contains(" ")?" on Windows?":".exe used for on Windows?");
+     core.Navigate("https://www.google.com/search?hl=en&q="+Uri.EscapeDataString(shorter));
+     if(await Task.WhenAny(ready.Task,Task.Delay(5000,stop))!=ready.Task||!ready.Task.Result)return null;
+     await Task.Yield();
+    }
     await Task.Delay(300,stop);
    }
    return null;
@@ -250,7 +281,7 @@ partial class Program {
  static async Task<string> GoogleOverview(Window dlg,Panel body,string query,System.Threading.CancellationToken stop){
   using(var timeout=System.Threading.CancellationTokenSource.CreateLinkedTokenSource(stop)){
    var task=ReadGoogle(dlg,body,query,timeout.Token);
-   timeout.CancelAfter(11500);
+   timeout.CancelAfter(16500);
    return await task;
   }
  }

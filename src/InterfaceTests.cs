@@ -273,20 +273,86 @@ static System.Collections.Generic.IEnumerable<TextBlock> ReadPanel(DependencyObj
   else foreach(var item in ReadPanel(child))yield return item;
  }
 }
-static async Task TestDescriptionPanel(bool enabled,string expected){
+static int testLookups;
+static Func<string,Task<string>> testLookup;
+static async Task TestDescriptionPanel(bool enabled,string expected,string name="FixtureApp",string state="Background",int pid=123456,bool refresh=false){
  if(!SaveSearchSetting(LookupPreference(),enabled))throw new Exception("Could not save fixture settings");
  var inspect=w.Dispatcher.InvokeAsync(async ()=>{
   var panel=Application.Current.Windows.Cast<Window>().Single(x=>x.Owner==w);
   try{
-   for(int tries=0;tries<40;tries++){
+   for(int tries=0;tries<80;tries++){
     await Task.Delay(60);
     var message=ReadPanel(panel).FirstOrDefault(x=>x.Name=="ProcessSummary");
-    if(message!=null&&message.Text.Contains(expected))return;
+    if(message==null||!message.Text.Contains(expected))continue;
+    if(name!="FixtureApp"){
+     if(!ReadPanel(panel).Any(x=>x.Text.StartsWith("GOOGLE AI OVERVIEW   /   SAVED ")))continue;
+     var contents=(StackPanel)((ScrollViewer)panel.Content).Content;
+     var button=contents.Children.OfType<DockPanel>().SelectMany(p=>p.Children.OfType<Button>()).Single(b=>b.Content.ToString()=="Refresh overview");
+     if(!button.IsEnabled)continue;
+     if(refresh){
+      button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+      await Task.Delay(100);
+      if(!message.Text.Contains(expected)||!ReadPanel(panel).Any(x=>x.Text.Contains("saved review is unchanged")))throw new Exception("Refresh lost previous answer");
+     }
+    }
+    return;
    }
    throw new Exception("Process summary missing "+expected);
   }finally{panel.Close();}
  });
- ExplainProcess(new Row{Name="FixtureApp",Id=123456,State="Background",MB=42,Seen=DateTime.UtcNow});
+ ExplainProcess(new Row{Name=name,ImagePath=@"C:\Tests\"+name+".exe",Id=pid,State=state,MB=42,Seen=DateTime.UtcNow});
+ await inspect.Task.Unwrap();
+}
+static async Task TestRememberedOverview(){
+ const string name="ShareX",path=@"C:\Tests\ShareX.exe",answer="Google AI Overview\nShareX is a Windows app for capturing screenshots.";
+ if(!OverviewStore.Clear())throw new Exception("Fixture clear failed");
+ int start=testLookups;
+ testLookup=q=>Task.FromResult(q==name?answer:null);
+ await TestDescriptionPanel(true,"capturing screenshots.",name,"Protected");
+ if(testLookups!=start+1)throw new Exception("Known protected app was skipped");
+ recentAnswers.Clear();
+ testLookup=q=>Task.FromResult("Lookup unavailable.");
+ await TestDescriptionPanel(true,"capturing screenshots.",name,"Background",123457);
+ await TestDescriptionPanel(false,"capturing screenshots.",name,"Protected",123458);
+ if(testLookups!=start+1)throw new Exception("Repeat online request made for saved program");
+ await TestDescriptionPanel(true,"capturing screenshots.",name,"Protected",123459,true);
+ if(testLookups!=start+2)throw new Exception("Refresh did not request a fresh overview");
+ var now=DateTime.UtcNow;
+ string id=OverviewStore.Key(name,path,name);
+ if(OverviewStore.Key("sharex",path.ToUpperInvariant(),"sharex")!=id||
+    OverviewStore.Find(OverviewStore.Key(name,@"C:\Other\ShareX.exe",name),name,now)!=null)throw new Exception("Incorrect app match");
+ if(OverviewStore.Save(id,name,"Wikipedia\nShareX is a Windows app for capturing screenshots.",now)||
+    OverviewStore.Save(id,name,"Google AI Overview\nShareX is a Windows app that",now)||
+    OverviewStore.Save(id,name,"Google AI Overview\nAnotherApp is a Windows app for capturing screenshots.",now))throw new Exception("Invalid overview saved");
+ var entry=OverviewStore.Find(id,name,now.AddYears(1));
+ if(entry==null||entry.Answer!=answer||System.Text.Encoding.UTF8.GetString(File.ReadAllBytes(OverviewStore.FileName)).Contains("ShareX"))throw new Exception("Saved overview missing or plaintext");
+ if(!OverviewStore.Clear()||OverviewStore.Find(id,name,now)!=null)throw new Exception("Clear saved did not work");
+ File.AppendAllText("checks.log","Google memory passed: known protected app, changed PID, offline reopen, failed refresh, identity separation, encryption, no expiration and clear\n");
+}
+static async Task TestOverviewButton(){
+ const string path=@"C:\Tests\ShareX.exe";
+ var inspect=w.Dispatcher.InvokeAsync(async ()=>{
+  var panel=Application.Current.Windows.Cast<Window>().Single(x=>x.Owner==w);
+  try{
+   var contents=(StackPanel)((ScrollViewer)panel.Content).Content;
+   var button=contents.Children.OfType<DockPanel>().SelectMany(p=>p.Children.OfType<Button>()).Single(b=>b.Content.ToString()=="AI Overview");
+   for(int n=0;n<50&&!button.IsEnabled;n++)await Task.Delay(100);
+   if(!button.IsVisible||!button.IsEnabled)throw new Exception("Overview unavailable");
+   button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+   for(int n=0;n<200&&button.Content.ToString()=="Cancel lookup";n++)await Task.Delay(100);
+   var result=ReadPanel(panel).Single(x=>x.Name=="ProcessSummary");
+   var source=ReadPanel(panel).FirstOrDefault(x=>x.Text.StartsWith("GOOGLE AI OVERVIEW")||x.Text.StartsWith("POSSIBLE MATCH"));
+   if(button.Content.ToString()=="Cancel lookup"||contents.Children.OfType<Microsoft.Web.WebView2.Wpf.WebView2>().Any())
+    throw new Exception("Overview button did not finish or release the browser");
+   if(source!=null&&source.Text.StartsWith("GOOGLE AI OVERVIEW")){
+    var hit=OverviewStore.Find(OverviewStore.Key("ShareX",path,"ShareX"),"ShareX",DateTime.UtcNow);
+    if(hit==null||ShortReply(hit.Answer,"")!=result.Text||button.Content.ToString()!="Refresh overview")throw new Exception("Google result not saved");
+   }
+   CaptureView("LiveOverview",(FrameworkElement)panel.Content);
+   File.AppendAllText("checks.log","Live result via AI Overview button: "+(source==null?"unavailable":source.Text)+"\n");
+  }finally{panel.Close();}
+ });
+ ExplainProcess(new Row{Name="ShareX",ImagePath=path,Id=123456,State="Protected",MB=25,Seen=DateTime.UtcNow});
  await inspect.Task.Unwrap();
 }
 static async Task TestDescriptions(){
@@ -300,6 +366,8 @@ static async Task TestDescriptions(){
  if(UnknownSummary("Protected",false).IndexOf("protected")<0)throw new Exception("Unknown app");
  string answer="FixtureApp.exe is a Windows application by Example Inc. that captures game clips.";
  if(OverviewText("FixtureApp",answer)!="Google AI Overview\n"+answer)throw new Exception("Publisher abbreviation");
+ if(OverviewText("ShareX","ShareX is [Highlight start] a Windows screenshot utility [Highlight end] .\u2060 Other text")!="Google AI Overview\nShareX is a Windows screenshot utility.")throw new Exception("Google highlight annotation");
+ if(OverviewText("FixtureApp","FixtureApp is a Windows helper that [Highlight end] .")!=null)throw new Exception("Incomplete highlighted answer");
  if(OverviewText("FixtureApp","Fixture App is a Windows application for editing audio.")==null||OverviewText("App","FixtureApp is a Windows application for editing audio.")!=null)throw new Exception("Spaced product name");
  if(UsableAnswer("Provider\n ")||UsableAnswer("Provider\nThis program is a tool that")||UsableAnswer("Provider\n   ...")||UsableAnswer("Provider\nNo description..."))throw new Exception("Fragment displayed");
  const string wiki="{\"type\":\"standard\",\"title\":\"FixtureApp (software)\",\"extract\":\"FixtureApp is a Windows application by Example Inc. that captures game clips. A partial sentence that\"}";
@@ -314,7 +382,10 @@ static async Task TestDescriptions(){
  if(await AppLookup.TryProviders("FixtureApp",(second,ct)=>{if(!second)throw new TimeoutException();return Task.FromResult(wiki);},token)!=good)throw new Exception("Unavailable first provider");
  if(await RaceAnswers(ct=>Task.FromResult(good),ct=>{throw new Exception("Unavailable");},token,2000)!=good)throw new Exception("Catalog result lost");
  if(await RaceAnswers(ct=>{throw new Exception();},ct=>Task.FromResult(good),token,2000)!=good)throw new Exception("Fallback result lost");
+ string preferred="Google AI Overview\n"+answer;
+ if(await RaceAnswers(ct=>Task.FromResult(good),async ct=>{await Task.Delay(75,ct);return preferred;},token,2000)!=preferred)throw new Exception("Fast catalog replaced Google");
  Func<System.Threading.CancellationToken,Task<string>> stalled=async ct=>{await Task.Delay(4000,ct);return good;};
+ if(await RaceAnswers(ct=>Task.FromResult(good),stalled,token,50)!=good)throw new Exception("Timeout lost catalog result");
  if(UsableAnswer(await RaceAnswers(stalled,stalled,token,30)))throw new Exception("Deadline");
  using(var stop=new System.Threading.CancellationTokenSource()){
   var running=RaceAnswers(stalled,stalled,stop.Token,4000);
@@ -329,8 +400,14 @@ static async Task TestDescriptions(){
  if(recentAnswers.Count!=24)throw new Exception("Cache size");
  recentAnswers.Clear();
  RememberAnswer("FixtureApp",good);
+ testLookup=q=>Task.FromResult(good);
+ int calls=testLookups;
  await TestDescriptionPanel(false,"no visible app window");
+ if(testLookups!=calls)throw new Exception("Lookup without permission");
  await TestDescriptionPanel(true,"captures game clips.");
+ if(testLookups!=calls+1)throw new Exception("Automatic lookup not triggered");
+ await TestRememberedOverview();
+ testLookup=null;
  if(!SaveSearchSetting(LookupPreference(),false))throw new Exception("Restore search default");
  recentAnswers.Clear();
  File.AppendAllText("checks.log","Opt-in lookup and offline fallback both displayed in the app dialog\n");
@@ -392,6 +469,12 @@ if(Environment.GetEnvironmentVariable("RAMWELL_TEST_GOOGLE")!=null){
  try{
   var fixture=await GoogleOverview(sample,area,"FixtureApp",System.Threading.CancellationToken.None);
   if(fixture==null||!fixture.Contains("creating music")||area.Children.Count!=0)throw new Exception("Overview reading or disposal failed");
+  var menu=await GoogleOverview(sample,area,"FixtureMenu",System.Threading.CancellationToken.None);
+  if(menu!="Google AI Overview\nFixtureMenu is a Windows program for capturing screenshots."||area.Children.Count!=0)throw new Exception("Plain intro lost to list");
+  using(var outside=new System.Threading.CancellationTokenSource(2600)){
+   if(await GoogleOverview(sample,area,"FixtureOutside",outside.Token)!=null||area.Children.Count!=0)throw new Exception("Ordinary result labelled as overview");
+  }
+  File.AppendAllText("checks.log","Google priority, plain div before bullet list, fallback and search result isolation passed\n");
   using(var canceled=new System.Threading.CancellationTokenSource()){
    canceled.Cancel();
    if(await GoogleOverview(sample,area,"FixtureApp",canceled.Token)!=null)throw new Exception("Canceled result");
@@ -402,13 +485,8 @@ if(Environment.GetEnvironmentVariable("RAMWELL_TEST_GOOGLE")!=null){
    if(await partial!=null||area.Children.Count!=0)throw new Exception("Browser survived cancellation");
   }
   File.AppendAllText("checks.log","Delayed overview and cancellation checks passed\n");
-  if(Environment.GetEnvironmentVariable("RAMWELL_TEST_GOOGLE")=="1"){
-  var live=await GoogleOverview(sample,area,"ShareX",System.Threading.CancellationToken.None);
-  var explanation=live??await AppLookup.Find("ShareX",System.Threading.CancellationToken.None);
-  if(!explanation.Contains("ShareX")||area.Children.Count!=0)throw new Exception("No overview or fallback");
-  File.AppendAllText("checks.log","Overview fixture passed. Live result: "+explanation.Split('\n')[0]+"\n");
-  }
  }finally{sample.Close();}
+ if(Environment.GetEnvironmentVariable("RAMWELL_TEST_GOOGLE")=="1")await TestOverviewButton();
 }
 var inspectTask=w.Dispatcher.InvokeAsync(async ()=>{
  await Task.Delay(400);
