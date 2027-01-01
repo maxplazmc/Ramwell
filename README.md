@@ -8,6 +8,22 @@ This repository contains the **2.3.0 Windows x64 Free edition**. It includes the
 
 **Personal use only.** You can read the source and build and run it privately for personal, noncommercial use. Commercial use and redistribution require separate permission. See the [Ramwell Free license](LICENSE) for details, including GitHub forks.
 
+## Install Ramwell CMD with one command
+
+On **Windows 11 x64**, open **Command Prompt** (search for `cmd` in Start). Paste this whole line and press Enter. You can run it from any folder without administrator access.
+
+```bat
+curl.exe -q -fsS https://raw.githubusercontent.com/maxplazmc/Ramwell/ad069cc52bfaf6d05a0bf9cecb7e73e510322102/install.cmd -o "%TEMP%\Ramwell-CMD-Setup.cmd" && "%TEMP%\Ramwell-CMD-Setup.cmd"
+```
+
+The assistant opens after installation. At `ramwell >`, try `top 5` or `watch`. Type `exit` to leave. Next time, open a **new Command Prompt** and type **`ramwell`**. For a single report, run `ramwell status`.
+
+The [installer](https://github.com/maxplazmc/Ramwell/blob/ad069cc52bfaf6d05a0bf9cecb7e73e510322102/install.cmd) downloads a [specific Free source revision](https://github.com/maxplazmc/Ramwell/tree/1a6bcb9bdb635b79abc15afa1eae78d90c82e194) and Microsoft WebView2 from NuGet, checks their SHA-256 hashes and builds the console locally. It adds `%LOCALAPPDATA%\Programs\Ramwell CMD` to your user PATH. It leaves the desktop app alone and runs only when you open it.
+
+- **If Windows cannot find the command**, close all Windows Terminal windows and reopen Command Prompt. You can also run `"%LOCALAPPDATA%\Programs\Ramwell CMD\ramwell.exe"` directly.
+- **To reinstall**, exit Ramwell CMD and run the line above again.
+- **To uninstall**, exit the assistant, open a new Command Prompt, type `ramwell-uninstall` and confirm with **Y**. Your desktop settings stay in place.
+
 ## Start from the ZIP
 
 1. On Windows 11 x64, select **Code → Download ZIP**, then right-click the downloaded ZIP and choose **Extract All**.
@@ -18,7 +34,7 @@ The launchers find their own folder and compile the selected app. The first buil
 
 ## Ramwell in Command Prompt
 
-Open **Ramwell CMD.cmd** and type at the `ramwell >` prompt. Try **What uses the most RAM?**, **What does Chrome do?** and **Should I close it?**
+Run `ramwell` after installing or open **Ramwell CMD.cmd** from the extracted ZIP. At the `ramwell >` prompt, try **What uses the most RAM?**, **What does Chrome do?** and **Should I close it?**
 
 | Request | What you get |
 | --- | --- |
@@ -84,6 +100,6 @@ The first two commands check the advisor, prompt, and cleanup safeguards using s
 
 ## Distribution
 
-The build produces a local executable. The [official download page](https://ramwell.freebuff.site/) hosts the installer. The updater uses a public key to verify releases. Private signing material and release tooling are excluded.
+The [official download page](https://ramwell.freebuff.site/) hosts the desktop installer. The desktop updater uses a public key to verify releases. Private signing material and release tooling are excluded. Ramwell CMD has its own installer above.
 
 Microsoft's WebView2 components have their own license and notices, copied alongside the executable as `LICENSE.txt` and `NOTICE.txt`.
