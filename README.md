@@ -4,7 +4,7 @@
 
 Ramwell shows which apps are using your memory and helps you decide whether to free any of it. Its local RAM advisor checks background activity on your PC. Smart clean can trim memory while your apps stay open.
 
-This repository contains the **2.4.1 Windows x64 Free edition**. It includes the C# and WPF source, interface artwork, build script, and tests. The website may offer a different installer version. Ramwell Premium and the macOS preview are separate projects.
+This repository contains **Ramwell Free 2.4.2 for Windows x64** and **Ramwell CMD 2.4.1**. It includes the C# and WPF source, interface artwork, build script, and tests. The website may offer a different installer version. Ramwell Premium and the macOS preview are separate projects.
 
 **Personal use only.** You can read the source and build and run it privately for personal, noncommercial use. Commercial use and redistribution require separate permission. See the [Ramwell Free license](LICENSE) for details, including GitHub forks.
 
@@ -76,6 +76,16 @@ From an existing Command Prompt, run `"Ramwell CMD.cmd"` inside the extracted fo
 4. Click the shield beside an app you want Ramwell to leave alone, like a game or a video editor.
 5. Check **RAM advisor** for suggestions. If your PC feels slow and available memory stays low, review the suggested tasks before using **Smart clean**.
 
+## What does this process do?
+
+Double-click a process name in the Free desktop app. Ramwell shows its local description, current memory use and advice about closing it. Choose **AI Overview** to look up the process by name. If Google has no matching overview, Ramwell can show a labeled catalog or Wikipedia result.
+
+- **Get a Google AI Overview for each process I open** is optional. It works for familiar, unfamiliar and protected apps. Enabling it only checks the process whose details you open. Turn it on here even if you used the older unfamiliar-process setting.
+- **Remember Google overviews on this PC** saves successful Google answers with their dates. Reopening the same program at the same path works offline, even after a restart or a change of process ID.
+- **Refresh overview** checks again. If the search fails, your previous answer stays available. **Clear saved** removes all Free reviews for your Windows account. Turning off remembering pauses use of the saved answers and keeps them on disk.
+
+Reviews are encrypted for your Windows account. They have no automatic expiration. The file is limited to 2 MiB. If a review cannot be saved, Ramwell tells you. The current advice and protection status are evaluated separately each time.
+
 ## Common questions
 
 **Should I clean RAM whenever usage looks high?**
@@ -92,7 +102,7 @@ That depends on what is slowing down your game. Freeing memory may help when mem
 
 **What gets sent online?**
 
-The advisor runs locally. Double-click a process to see its description. If you choose online lookup or enable automatic lookup for unfamiliar processes, Ramwell can send the process name to Google, winget.run and Wikipedia. A matching name cannot verify the file. The update checker contacts the selected source when you request a check.
+The advisor runs locally. A new online search can send the process name to Google, winget.run and Wikipedia. **Search by product** uses the displayed product name when you choose it. File paths and process IDs stay on your PC. Viewing a saved answer makes no online request. A matching name cannot verify the file. The update checker contacts the selected source when you request a check.
 
 ## Optional PowerShell build
 
@@ -115,7 +125,7 @@ Keep the executable and its neighboring DLLs together. Running a local build sha
 .\build.ps1 -Target UITest
 ```
 
-The first two commands check the advisor, prompt, and cleanup safeguards using simulated activity. The last requires an interactive Windows desktop. It tests the tutorial, process list, chart controls, themes, and a disposable window it opens and closes. UI tests can save screenshots and process information under `bin\UITest`. Review those files before sharing them.
+The first two commands check the advisor, prompt, and cleanup safeguards using simulated activity. The last requires an interactive Windows desktop. It tests saved overviews in an isolated folder, the tutorial, process list, chart controls, themes, and a disposable window it opens and closes. Set `$env:RAMWELL_TEST_GOOGLE='fixtures'` before the UI test to also check the overview reader with simulated pages. Use `'1'` to include a live search for ShareX. UI tests can save screenshots and process information under `bin\UITest`. Review those files before sharing them.
 
 ## Distribution
 
