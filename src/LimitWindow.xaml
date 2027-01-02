@@ -78,7 +78,8 @@
      <TextBlock TextWrapping="Wrap" Foreground="#FFDEAE" LineHeight="20">Warning — This app may crash or lose unsaved work if it hits the limit. Save your work first.</TextBlock>
     </DockPanel>
    </Border>
-   <CheckBox Name="Helpers" IsChecked="True" Foreground="White" Margin="1,0,0,6" VerticalContentAlignment="Center"/>
+   <CheckBox Name="ProtectedConsent" Foreground="White" Margin="1,0,0,10" VerticalContentAlignment="Center" Visibility="Collapsed"><TextBlock TextWrapping="Wrap" Foreground="#FFDFAD">Limit this protected PID only. Keep cleanup protection on.</TextBlock></CheckBox>
+       <CheckBox Name="Helpers" IsChecked="True" Foreground="White" Margin="1,0,0,6" VerticalContentAlignment="Center"/>
    <TextBlock Name="Scope" TextWrapping="Wrap" Foreground="#BDCCDF" FontSize="13" LineHeight="18"/>
    <TextBlock Text="Windows caps committed memory. The RAM column shows memory currently in physical RAM." TextWrapping="Wrap" Foreground="#BDCCDF" FontSize="13" LineHeight="18" Margin="0,6,0,0"/>
    <TextBlock Name="Feedback" Visibility="Collapsed" TextWrapping="Wrap" Margin="0,10,0,0" Foreground="#FFC189" AutomationProperties.LiveSetting="Polite"/>

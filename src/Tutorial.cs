@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -18,12 +18,12 @@ partial class Program {
   new Lesson("MEMORY HISTORY","\uE9D2","GraphUsed:GraphBars","Explore your last minute",
    "Ctrl+G opens this graph. Pick a reading, color and style. Your choices also appear on Overview. Freeze graph holds a snapshot while monitoring continues. Session history in the sidebar shows a longer view.",
    "Graph"),
-  new Lesson("APPS","\uECAA","AllGroups:SafeGroups","Close an app or limit RAM","Use Close app to review helpers. End remaining can lose unsaved work. Limit RAM sets a temporary memory cap for an unprotected app. Save first. Hitting a limit can crash the app.","Apps"),
+  new Lesson("APPS","\uECAA","AllGroups:SafeGroups","Close an app or limit RAM","Use Close app to review helpers. End remaining can lose unsaved work. Select any verified user process in Overview for Close app or End task and Limit RAM. Save first. Hitting a limit can crash the app.","Apps"),
   new Lesson("PROCESSES","\uE721","ProcessTools","Find what’s using RAM","Use Ctrl+F for names, paths or PIDs. Sort with Most RAM or a column heading. All apps filters by trust or protection. Reset clears filters. Click Live to pause the list. Ctrl+D changes row spacing."),
   new Lesson("PROCESS DETAILS","\uE8A7","NameCells","What does this process do?","Double-click a process for local advice. Choose AI Overview to search by name, or enable automatic lookup for each process you open. Saved Google overviews reopen offline. Choose Refresh overview for a new answer or Clear saved to remove them all. A name match cannot verify a file."),
   new Lesson("PROTECTION","\uE72E","SafetyCells","Protect apps from cleanup","Click the shield to exclude every process with that name from cleanup. A filled shield means protected. Close app asks for confirmation separately. Trust labels are personal notes."),
   new Lesson("MANUAL CLEANUP","\uE73A","PickCells","Choose exactly what to trim","Tick an eligible task to reveal Clean RAM. Review the list before confirming. Trimming keeps apps open, though they may slow down briefly. Close app is separate and asks first."),
-  new Lesson("RAMWELL AI","\uE945","AdvisorBar","Review quiet tasks","Ramwell checks CPU, memory and disk activity for at least 45 seconds. Suggestions shows quiet tasks. Smart clean lets you review them before trimming. Skip anything you still need."),
+  new Lesson("RAMWELL AI","\uE945","AdvisorBar","Scan by memory use","Smart scan shows every process using at least 15 MB by default. Open Settings (Ctrl+,) to change the cutoff. Suggestions narrows the list to quiet tasks. Smart clean asks before trimming."),
   new Lesson("AUTO-CLEAN","\uE895","AutoPanel","Set your own limit","Pick tasks first, then open Auto-clean. Choose a memory threshold and approve the list. Only approved quiet tasks qualify. Stop auto-clean clears your approvals."),
   new Lesson("GAMING MODE","\uE7FC","Gaming","Give games more room","Gaming mode pauses automatic cleanup and hides moving scenes. It checks processes every six seconds. Switch it off to bring back your previous scene."),
   new Lesson("RAM ADVISOR","\uE9D9","RefreshAdvice","Check before buying RAM","Use your PC normally for a minute, then refresh this report. Repeated high readings during slowdowns tell you more than one short spike.","Insights"),

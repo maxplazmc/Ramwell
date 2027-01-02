@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -110,7 +110,7 @@ partial class Program {
   w.Resources["InlinePid"]=small?Visibility.Visible:Visibility.Collapsed;
   w.Resources["UsageWidth"]=small?39d:size==1?53d:66d;
   w.Resources["ShowTrendPlot"]=small?Visibility.Collapsed:Visibility.Visible;
-  w.Resources["CloseLabel"]=small?"Close":"Close app";
+
   table.Columns[2].Visibility=small?Visibility.Collapsed:Visibility.Visible;
   }
   for(int i=0;i<widths.Length;i++)

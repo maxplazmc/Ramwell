@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
@@ -22,7 +22,7 @@ partial class Row:INotifyPropertyChanged {
  public string Tone{get{return State=="Protected"?"#93EAD1":Eligible?"#A9D6FF":"#C4CEDE";}}
  public string Initial{get{return string.IsNullOrEmpty(Name)?"?":Name.Substring(0,1).ToUpperInvariant();}}
  public string Tint{get{return new[]{"#36466A","#4C3964","#225650","#644536","#394F65"}[(Name.GetHashCode()&0x7fffffff)%5];}}
- public string Ink{get{return Suggested?"#76F1CD":Eligible&&MB>=64?"#C8B5FA":"#949EAF";}}
+ public string Ink{get{return Suggested?"#76F1CD":Eligible&&InScan?"#C8B5FA":"#949EAF";}}
  public double Delta{get;set;}
  public string ChangeLabel{get{return Delta.ToString("+0.0;-0.0;0.0")+" MB since previous refresh";}}
  public double Cpu=-1,LastCpu=-1,LastMB,IO=-1,LastIO=-1,Stable,Changed;
@@ -31,15 +31,15 @@ partial class Row:INotifyPropertyChanged {
  public bool Approved;
  public string Reason="Sampling";
  public double Probability{get{return Estimate();}}
- public bool Suggested{get{return !Refilled&&!Rising&&Eligible&&MB>=64&&Streak>=15&&(Seen-QuietSince).TotalSeconds>=45&&Probability>=.87&&(Seen-LastTrim).TotalMinutes>=10;}}
- public string Score{get{return (Approved?"Auto · ":"")+(!Eligible?"—":Refilled?"Reused RAM":Rising?"Growing":MB<64?"Below 64 MB":(Seen-LastTrim).TotalMinutes<10?"Cooldown":Suggested?"Suggested":Streak==0?Reason:Streak<15?"Learning":"Variable load");}}
+ public bool Suggested{get{return !Refilled&&!Rising&&Eligible&&InScan&&Streak>=15&&(Seen-QuietSince).TotalSeconds>=45&&Probability>=.87&&(Seen-LastTrim).TotalMinutes>=10;}}
+ public string Score{get{return (Approved?"Auto · ":"")+(!Eligible?"—":Refilled?"Reused RAM":Rising?"Growing":!InScan?"Below "+ScanMinimum+" MB":(Seen-LastTrim).TotalMinutes<10?"Cooldown":Suggested?"Suggested":Streak==0?Reason:Streak<15?"Learning":"Variable load");}}
  public string Why{get{return Explanation();}}
  public void Learn(Row next,DateTime now){
  ObserveUsage(next.MB,now);
  AppProcess=next.AppProcess;HasWindow=next.HasWindow;UserApp=next.UserApp;
  if(next.ImagePath!=null)ImagePath=next.ImagePath;
  if(next.Icon!=null)Icon=next.Icon;
- bool valid=Eligible&&next.Eligible&&next.Cpu>=LastCpu&&LastCpu>=0&&LastIO>=0&&next.IO>=LastIO&&now>Seen&&(now-Seen).TotalSeconds<=7;
+ bool valid=Eligible&&next.Eligible&&next.InScan&&LastMB>=ScanMinimum&&next.Cpu>=LastCpu&&LastCpu>=0&&LastIO>=0&&next.IO>=LastIO&&now>Seen&&(now-Seen).TotalSeconds<=7;
  Reason=!valid?"Sampling":next.Cpu-LastCpu>=32?"CPU active":next.IO-LastIO>=262144?"I/O active":Math.Abs(next.MB-LastMB)>=1?"RAM changing":"Quiet";
  bool quiet=Reason=="Quiet";
  if(!valid){Stable=Changed=0;learner.Reset();}
@@ -49,7 +49,7 @@ partial class Row:INotifyPropertyChanged {
  if(!quiet)Changed+=Math.Min(Streak,5);
  }
  if(!quiet){Streak=0;QuietSince=now;}else Streak++;
- if(valid&&next.MB>=64)learner.Observe(now,quiet,Streak,(next.Cpu-LastCpu)/32,(next.IO-LastIO)/262144,Math.Abs(next.MB-LastMB));
+ if(valid)learner.Observe(now,quiet,Streak,(next.Cpu-LastCpu)/32,(next.IO-LastIO)/262144,Math.Abs(next.MB-LastMB));
  Delta=Seen==default(DateTime)||now<=Seen||(now-Seen).TotalSeconds>7?0:next.MB-LastMB;LastCpu=next.Cpu;LastMB=next.MB;LastIO=next.IO;Seen=now;
  if(!next.Eligible||Refilled)Approved=false;
  }
@@ -122,7 +122,7 @@ static void ModeLabel(){
  Get<TextBlock>("Mode").ToolTip=string.Join("\n",set.Select(r=>r.Name+"  ·  "+r.Id));
 }
 static void RunAuto(){
- if(!automatic||locked)return;ModeLabel();if(gaming||touring||paused)return;
+ if(!automatic||locked||reviewing)return;ModeLabel();if(gaming||touring||paused)return;
  if(!automatic||load<limit.Value||DateTime.UtcNow<nextAuto)return;
  var r=rows.Where(x=>x.Approved&&x.Suggested).OrderByDescending(x=>x.Rank).FirstOrDefault();
  if(r==null)return;
@@ -215,7 +215,7 @@ static string ReasonFor(Row r){
  if(r.State=="Same name")return "Another program with the same name has a window. Skipping cleanup.";
  if(!r.Eligible)return "Keep it. This app has an open window.";
  if(r.Refilled||r.Rising)return r.Why;
- if(r.MB<64)return "Skip it. Its working set is below 64 MB.";
+ if(!r.InScan)return "Below your Smart scan minimum of "+Row.ScanMinimum+" MB. Change it in Settings.";
  if(r.Score.Contains("Cooldown"))return "Skip it. A recent trim is still in cooldown.";
  if(r.Suggested)return "Quiet for "+(int)(r.Seen-r.QuietSince).TotalSeconds+"s. "+(load<85?"There is no need to trim it now.":"Consider trimming only if you know it is idle.");
  if(r.Reason=="CPU active"||r.Reason=="I/O active"||r.Reason=="RAM changing")return "Keep it for now. Recent activity detected ("+r.Reason+").";
@@ -234,19 +234,6 @@ static Row CloseTarget(Row selected){
  var matches=rows.Where(r=>r.CanClose&&String.Equals(r.ImagePath,selected.ImagePath,StringComparison.OrdinalIgnoreCase)).Take(2).ToList();
  return matches.Count==1?matches[0]:null;
 }
-static void Advice(){
- var selected=table.SelectedItem as Row;
- var target=CloseTarget(selected);
- Visible("CloseSelected",target!=null);
- var cap=LimitTarget(selected);
- Visible("LimitSelected",cap!=null);
- B("LimitSelected").Content=LimitLabelFor(cap);
- B("LimitSelected").ToolTip=LimitHintFor(cap);
- B("CloseSelected").ToolTip=target==null?null:"Review closing "+target.Name+" (PID "+target.Id+")";
- B("CloseSelected").Content=target==selected?"Close app":"Close main app";
-
- Visible("ContextBox",selected!=null);Label("Advice",selected!=null?Usage(selected)+"   ·   "+(target!=null&&target!=selected?"Main window belongs to PID "+target.Id+". ":"")+ReasonFor(selected):"");
-}
 static void Report(){
  var cards=Get<StackPanel>("Cards");cards.Children.Clear();
  var snapshotRow=new System.Windows.Controls.Primitives.UniformGrid{Columns=3,Margin=new Thickness(0,1,0,12)};
@@ -259,11 +246,11 @@ static void Report(){
   snapshotRow.Children.Add(new Border{Style=(Style)w.FindResource("card"),Child=contents,Margin=new Thickness(0,0,10,0)});
  };
  int high=history.Count(x=>x<=.10);
- int monitored=rows.Count(x=>x.Eligible&&x.MB>=64);
+ int monitored=rows.Count(x=>x.InScan);
  int suggestions=rows.Count(x=>x.Suggested);
  tile("Available now",Get<TextBlock>("Free").Text,load+"% of physical memory in use");
  tile("At or above 90%",""+high+" / "+history.Count,"Recent memory readings");
- tile("Quiet tasks",paused?"Paused":suggestions.ToString(),paused?"Resume monitoring for fresh advice":monitored+" background tasks monitored");
+ tile("Quiet tasks",paused?"Paused":suggestions.ToString(),paused?"Resume monitoring for fresh advice":monitored+" processes scanned at "+Row.ScanMinimum+" MB or more");
  var selected=table.SelectedItem as Row;
  if(selected!=null)Card(Usage(selected),ReasonFor(selected)+(selected.Eligible&&!selected.Refilled&&!selected.Rising?"\n"+selected.Why:""));
  string upgrade=history.Count<60?"Give Ramwell a minute to check how often usage stays high.":high>=45?
@@ -313,7 +300,7 @@ static bool MatchesQuery(Row r,string filter,string raw){
  if(path.IndexOf('\\')<0)return direct;
  return r.ImagePath.IndexOf(path,StringComparison.OrdinalIgnoreCase)>=0;
 }
-static bool MatchesOtherFilters(Row r){return (!ai||r.Suggested)&&(!only||r.Eligible)&&MatchesQuery(r,query,rawQuery);}
+static bool MatchesOtherFilters(Row r){return (!scanActive||r.InScan)&&(!ai||r.Suggested)&&(!only||r.Eligible)&&MatchesQuery(r,query,rawQuery);}
 static string[] fields={"MB","MB","Delta","Delta","Name","Name","Id","Id","StatusText","StatusText","Score","Score","Selected","Selected","NetGrowth","NetGrowth","Trust","Trust","IsProtected","IsProtected"};
 static string[] labels={"Most RAM","Least RAM","Fastest growth","Biggest drop","Name A–Z","Name Z–A","Lowest PID","Highest PID","Status A–Z","Status Z–A","AI A–Z","AI Z–A","Picked first","Picked last","Trend up","Trend down","Trust A–Z","Trust Z–A","Protected first","Unprotected first"};
 static int order;
@@ -360,9 +347,9 @@ static void View(){
  B("Pause").ToolTip=paused?"Resume process updates":"Pause the process list. The graph stays live.";
  System.Windows.Automation.AutomationProperties.SetName(B("Pause"),paused?"Resume process list":"Pause process list");
  Get<System.Windows.Shapes.Ellipse>("LiveDot").Fill=Get<TextBlock>("LiveText").Foreground=Get<TextBlock>("PauseGlyph").Foreground=paused?Paint("FFCB80"):(Brush)w.Resources["AccentColor"];
- SummaryLine();results.Refresh();Advice();Label("Heading",(ai?"Suggestions":"Processes"));Label("Rows",table.Items.Count.ToString());
+ LinkWindows();SummaryLine();results.Refresh();Advice();ScanHeader();Label("Heading",ai?"Suggestions":scanActive?"Scanned":"Processes");Label("Rows",table.Items.Count.ToString());
  UpdateEmpty();UpdateGroups();UpdateProtected();UpdateBiggest();
- Visible("ClearAll",rawQuery.Length!=0||ai||only||trustFilter!="All apps");
+ Visible("ClearAll",rawQuery.Length!=0||scanActive||ai||only||trustFilter!="All apps");
  B("Filter").SetResourceReference(Control.BackgroundProperty,only?"ActiveColor":"ButtonColor");
  B("TrustFilter").SetResourceReference(Control.BackgroundProperty,trustFilter=="All apps"?"ButtonColor":"ActiveColor");
  B("Smart").IsEnabled=!paused&&!locked&&!searchDelay.IsEnabled&&table.Items.Cast<Row>().Any(x=>x.Suggested);
@@ -387,10 +374,12 @@ static bool Trim(Row r,bool predicted=true){
  IntPtr h=OpenProcess(0x1100,false,r.Id);if(h==IntPtr.Zero)return false;
  try{using(var p=Process.GetProcessById(r.Id)){
  if(predicted){
+  double currentMB=p.WorkingSet64/1048576.0;
+  if(currentMB<Row.ScanMinimum)return false;
   double io=Bytes(h),cpu=p.TotalProcessorTime.TotalMilliseconds;
   var age=DateTime.UtcNow-r.Seen;
   if(age<TimeSpan.Zero||age>TimeSpan.FromSeconds(15)||r.LastCpu<0||cpu<r.LastCpu||cpu-r.LastCpu>=32||
-     Math.Abs(p.WorkingSet64/1048576.0-r.LastMB)>=1||r.LastIO<0||io<r.LastIO||io-r.LastIO>=262144)return false;
+     Math.Abs(currentMB-r.LastMB)>=1||r.LastIO<0||io<r.LastIO||io-r.LastIO>=262144)return false;
  }
  var siblings=Process.GetProcessesByName(r.Name);
  try{
@@ -403,10 +392,21 @@ static bool Trim(Row r,bool predicted=true){
 }
 static void Clean(bool smart=false){
  if(paused||locked||searchDelay.IsEnabled)return;
- var set=smart?table.Items.Cast<Row>().Where(r=>r.Suggested).OrderByDescending(r=>r.Rank).Take(10).ToList():Picked().ToList();if(set.Count==0){Note("No matching candidates. Allow at least 45 seconds for learning. Only quiet background tasks using 64 MB or more qualify.");return;}locked=true;
+ var candidates=smart?table.Items.Cast<Row>().Where(r=>r.Suggested).OrderByDescending(r=>r.Rank).ToList():Picked().ToList();
+ if(candidates.Count==0){
+  Note(smart?"No matching quiet tasks using "+Row.ScanMinimum+" MB or more.":"Pick a background task first.");return;
+ }
+ // Continue sampling during review. Do not substitute a newer process with the same PID.
+ var set=ReviewCleanup(candidates,smart);
+ if(set==null||set.Count==0)return;
+ locked=true;
  try{
- if(MessageBox.Show(w,"Trim RAM for these processes?\n\n"+string.Join("\n",set.Take(12).Select(r=>r.Name+"  ·  "+r.Id+(smart?"   /   "+(r.Seen-r.QuietSince).TotalSeconds.ToString("0")+"s quiet":"")))+(set.Count>12?"\nAnd "+(set.Count-12)+" more":"")+"\n\nApps stay open. Memory may reload and briefly slow them down. Background tasks may still be doing important work.","Review "+set.Count+" selected processes",MessageBoxButton.OKCancel,MessageBoxImage.Information,MessageBoxResult.Cancel)!=MessageBoxResult.OK)return;
- int ok=0;foreach(var r in set)if(MeasuredTrim(r,smart?"Smart":"Manual",smart)){ok++;r.RecordTrim(DateTime.UtcNow);r.Update(r);}foreach(var r in set)r.Selected=false;
+ int ok=0;
+ foreach(var r in set){
+  if(!rows.Contains(r)||!r.Eligible||!Matches(r)||(smart&&!r.Suggested))continue;
+  if(MeasuredTrim(r,smart?"Smart":"Manual",smart)){ok++;r.RecordTrim(DateTime.UtcNow);r.Update(r);}
+  r.Selected=false;
+ }
  Note("Windows accepted "+ok+" trim requests. Skipped "+(set.Count-ok)+". Open Session for before and after measurements.");
  }finally{locked=false;View();Refresh();}
 }
@@ -431,16 +431,17 @@ sealed class AppTotal:INotifyPropertyChanged {
  public bool Saved;
  public Row Target;
  public Row LimitRow;
+ public bool LimitChoices;
  public int Applied;
  public string LimitLabel {get{return LimitLabelFor(LimitRow);}}
- public string LimitHint {get{return LimitHintFor(LimitRow);}}
- public Visibility LimitVisible {get{return LimitRow!=null?Visibility.Visible:Visibility.Collapsed;}}
+ public string LimitHint {get{return LimitRow==null?"Choose a process to limit.":LimitHintFor(LimitRow);}}
+ public Visibility LimitVisible {get{return LimitRow!=null||LimitChoices?Visibility.Visible:Visibility.Collapsed;}}
  public Visibility CanRequest {get{return Target!=null?Visibility.Visible:Visibility.Collapsed;}}
  public string CloseHint {get{return Target==null?"":"Review closing "+Name+" (PID "+Target.Id+")";}}
  public event PropertyChangedEventHandler PropertyChanged;
  public void RefreshFrom(AppTotal source){
-  if(Count==source.Count&&Total==source.Total&&Icon==source.Icon&&Share==source.Share&&Name==source.Name&&Windows==source.Windows&&Saved==source.Saved&&Target==source.Target&&LimitRow==source.LimitRow&&Applied==source.Applied)return;
-  LimitRow=source.LimitRow;Applied=source.Applied;
+  if(Count==source.Count&&Total==source.Total&&Icon==source.Icon&&Share==source.Share&&Name==source.Name&&Windows==source.Windows&&Saved==source.Saved&&Target==source.Target&&LimitRow==source.LimitRow&&LimitChoices==source.LimitChoices&&Applied==source.Applied)return;
+  LimitChoices=source.LimitChoices;LimitRow=source.LimitRow;Applied=source.Applied;
   Windows=source.Windows;Saved=source.Saved;Target=source.Target;
   Count=source.Count;Total=source.Total;Icon=source.Icon;Share=source.Share;Name=source.Name;
   if(PropertyChanged!=null)PropertyChanged(this,new PropertyChangedEventArgs(""));
@@ -487,12 +488,12 @@ static void UpdateGroups(){
  B("ClearGroup").Visibility=raw.Length>0?Visibility.Visible:Visibility.Hidden;
  var all=rows.GroupBy(r=>r.Name,StringComparer.OrdinalIgnoreCase).Select(g=>new AppTotal{
   Name=g.Key,Count=g.Count(),Total=g.Sum(x=>x.MB),Icon=g.Select(x=>x.Icon).FirstOrDefault(icon=>icon!=null),
-  Saved=g.Any(x=>x.IsProtected),Windows=g.Count(x=>x.CanClose),Target=UniqueWindow(g)
+  Saved=g.Any(x=>x.IsProtected),Windows=g.Count(x=>x.CanClose),Target=UniqueWindow(g),LimitChoices=g.Any(x=>x.PersonalProcess),LimitRow=LimitGroupTarget(g.Key,UniqueWindow(g),g)
  }).ToArray();
  double peak=Math.Max(1,all.Select(a=>a.Total).DefaultIfEmpty().Max());
  foreach(var a in all){
   a.Share=100*a.Total/peak;
-  a.LimitRow=LimitGroupTarget(a.Name,a.Target);
+  
   a.Applied=LimitValue(a.LimitRow);
  }
  var selectedNames=new HashSet<string>(rows.Where(x=>MatchesQuery(x,keyword,raw)).Select(x=>x.Name),StringComparer.OrdinalIgnoreCase);
@@ -583,6 +584,7 @@ static void Tools(TextBox search){
   var item=button==null?null:button.DataContext as AppTotal;
   if(item==null)return;
   if((string)button.Tag=="limitGroup"){
+   if(item.LimitRow==null&&item.LimitChoices){ChooseLimitPID(button,item.Name);return;}
    var target=LimitGroupTarget(item.Name,UniqueWindow(rows.Where(r=>String.Equals(r.Name,item.Name,StringComparison.OrdinalIgnoreCase))));
    if(target==null||target!=item.LimitRow){Note("App changed. Choose a process in Details.");return;}
    ShowLimit(target);
@@ -609,6 +611,7 @@ static void Tools(TextBox search){
    case System.Windows.Input.Key.F:if(page=="Keep"){keepSearch.Focus();keepSearch.SelectAll();break;}if(page=="Apps"){appSearch.Focus();appSearch.SelectAll();break;}if(page!="Tasks")Show("Tasks");search.Focus();search.SelectAll();break;
    case System.Windows.Input.Key.G:Expand(true);break;
    case System.Windows.Input.Key.D:ToggleRows();break;
+   case System.Windows.Input.Key.OemComma:OpenSettings();break;
    default:return;
   }
   e.Handled=true;
@@ -718,7 +721,7 @@ static async void Show(string name){
  w.Height=Math.Min(w.Height,area.Height);w.Width=Math.Min(w.Width,area.Width);
  try{if(File.Exists(file))keep.UnionWith(File.ReadAllLines(file));}catch{MessageBox.Show("Cannot read protections. Check access to "+file);return;}
  table=Get<DataGrid>("Table");results=new System.Windows.Data.ListCollectionView(rows);results.Filter=Matches;table.ItemsSource=results;table.SelectionChanged+=(s,e)=>Advice();
- B("CloseSelected").Click+=(s,e)=>{var target=CloseTarget(table.SelectedItem as Row);if(target!=null)CloseApp(target);};
+ B("CloseSelected").Click+=(s,e)=>SelectedClose(table.SelectedItem as Row);
  B("LimitSelected").Click+=(s,e)=>ShowLimit(LimitTarget(table.SelectedItem as Row));
  B("AskApp").Click+=(s,e)=>ExplainProcess(table.SelectedItem as Row);
  B("RefreshAdvice").Click+=(s,e)=>{Report();Get<ScrollViewer>("Info").ScrollToTop();};
@@ -754,7 +757,7 @@ static async void Show(string name){
 
  B("UpdatesButton").Click+=(s,e)=>{if(locked)return;locked=true;updateDialog=true;valley.Schedule();try{if(new Updates().Open(w))w.Close();}finally{updateDialog=false;locked=false;if(w.IsVisible)valley.Schedule();}};
  SetupOrder();B("ResetFilters").Click+=(s,e)=>ResetFilters();try{LoadTrust();}catch(Exception ex){Note(ex.Message);}B("TrustFilter").Click+=(s,e)=>TrustMenu(B("TrustFilter"),null);
- table.AddHandler(Button.ClickEvent,new RoutedEventHandler((s,e)=>{var b=e.OriginalSource as Button;if(b!=null&&b.DataContext is Row){if((string)b.Tag=="trust")TrustMenu(b,(Row)b.DataContext);else if((string)b.Tag=="close")CloseApp((Row)b.DataContext);else if((string)b.Tag=="protect")Protect(((Row)b.DataContext).Name);}}));
+ table.AddHandler(Button.ClickEvent,new RoutedEventHandler((s,e)=>{var b=e.OriginalSource as Button;if(b!=null&&b.DataContext is Row){if((string)b.Tag=="trust")TrustMenu(b,(Row)b.DataContext);else if((string)b.Tag=="close")SelectedClose((Row)b.DataContext);else if((string)b.Tag=="protect")Protect(((Row)b.DataContext).Name);}}));
  var search=Get<TextBox>("Search");Tools(search);
  searchDelay.Tick+=(s,e)=>ApplySearch();
  search.LostKeyboardFocus+=(s,e)=>ApplySearch();
@@ -776,7 +779,7 @@ static async void Show(string name){
   }else View();
  };
  B("Pause").Click+=(s,e)=>{paused=!paused;if(automatic)ModeLabel();View();Refresh();};
- limit=Get<Slider>("Limit");limit.ValueChanged+=(s,e)=>Label("Threshold",limit.Value+"%");
+ limit=Get<Slider>("Limit");limit.ValueChanged+=(s,e)=>Label("Threshold",limit.Value+"%");InitScan();
  B("Auto").Click+=(s,e)=>AutoMode();
  B("ScanAI").Click+=(s,e)=>{ai=!ai;View();Note("");};
  B("Smart").Click+=(s,e)=>Clean(true);

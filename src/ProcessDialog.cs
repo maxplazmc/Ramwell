@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.Linq;
 using System.Threading;
@@ -105,7 +105,7 @@ partial class Program {
   bool hasWindow=r.HasWindow;
   string state=r.State,usage=r.MB.ToString("N1")+" MB",query=ProcessQuery(name);
   string localStatus=r.Eligible&&r.Seen!=default(DateTime)&&!r.Refilled?ReasonFor(r):"";
-  if(r.Eligible&&r.Streak>0&&!r.Suggested&&!r.Rising&&!r.Refilled&&r.MB>=64&&(r.Seen-r.LastTrim).TotalMinutes>=10){
+  if(r.Eligible&&r.Streak>0&&!r.Suggested&&!r.Rising&&!r.Refilled&&r.InScan&&(r.Seen-r.LastTrim).TotalMinutes>=10){
    int seconds=(int)Math.Max(0,(r.Seen-r.QuietSince).TotalSeconds);
    localStatus=seconds+" seconds of quiet activity. "+(r.Streak<15?"Ramwell needs more samples before suggesting a trim.":"Recent CPU and disk activity still affect this estimate.");
   }

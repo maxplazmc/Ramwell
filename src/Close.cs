@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -15,7 +15,7 @@ partial class Row {
  // Protection controls cleanup. Closing an app is a separate, confirmed action.
  public bool CanClose{get{return UserApp&&HasWindow&&(State=="Window open"||State=="Protected")&&Start>0;}}
  public Visibility AppBadge{get{return (AppProcess||HasWindow)?Visibility.Visible:Visibility.Collapsed;}}
- public Visibility CloseVisible{get{return CanClose?Visibility.Visible:Visibility.Collapsed;}}
+ public Visibility CloseVisible{get{return ExplorerShell||CanClose||linkedWindow?Visibility.Visible:Visibility.Collapsed;}}
 
 }
 

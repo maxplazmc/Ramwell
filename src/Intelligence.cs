@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.IO;
@@ -73,6 +73,7 @@ partial class Row {
  }
  public string Explanation(){
   if(!Eligible)return State=="Protected"?"You protected this app.":State=="Reserved"?"Windows or an unverified task. Excluded.":State=="Same name"?"A window shares this process name. Cleanup skipped.":"An app window is open. Excluded.";
+  if(!InScan)return "Below the current Smart scan minimum of "+ScanMinimum+" MB.";
   if(Refilled)return "At least 80% of the previous working set returned within a minute. Smart and automatic cleanup will skip this task for the session.";
   if(Rising)return "Its working set grew by "+NetGrowth.ToString("N0")+" MB recently. Wait while it is changing.";
   return string.Format("{0:0} seconds quiet. Estimated chance of another quiet 15 seconds: {1}.\nCPU time, memory changes and I/O inform this estimate. It does not predict how much memory you can free.",(Seen-QuietSince).TotalSeconds,Stable+Changed<5?"still observing":Probability.ToString("P0"));
@@ -109,7 +110,7 @@ partial class Program {
 #endif
  }
  static void SummaryLine(){
-  var eligible=rows.Where(r=>r.Eligible&&r.MB>=64).ToList();
+  var eligible=rows.Where(r=>r.Eligible&&r.InScan).ToList();
   int n=eligible.Count(r=>r.Suggested&&Matches(r)),refills=eligible.Count(r=>r.Refilled);
   var grow=rows.Where(r=>r.Rising&&Matches(r)).OrderByDescending(r=>r.NetGrowth).FirstOrDefault();
   bool tight=history.Count>=15&&history.Reverse().Take(15).Count(x=>x<.12)>=12;
@@ -121,7 +122,7 @@ partial class Program {
   else if(n>0)detail=n+(n==1?" quiet task":" quiet tasks")+" to review. "+(load<85?"No cleanup needed right now.":"Review suggestions if your apps feel slow.");
   else if(refills>0)detail=refills+(refills==1?" task reused its RAM. Skipping it this session.":" tasks reused their RAM. Skipping them this session.");
   else if(rows.Count==0)detail="Reading the process list…";
-  else if(eligible.Count==0)detail="No eligible background tasks are using 64 MB or more.";
+  else if(eligible.Count==0)detail="No eligible background tasks at "+Row.ScanMinimum+" MB or more.";
   else if(eligible.Any(x=>x.Streak<15))detail+=gaming?". Gaming mode needs 90 quiet seconds.":". Waiting for 45 quiet seconds.";
   else detail+=". Nothing to trim yet.";
   Label("Learn",heading);Label("Detail",detail);
@@ -193,7 +194,7 @@ partial class Row {
    }
    track.Freeze();return track;
  }}
- public string StatusText{get{return Eligible?(MB<64?"Background":Score):State;}}
- public string StatusInk{get{return Suggested?"#87F7D5":Eligible&&MB>=64?"#CBC1FF":State=="Window open"?"#9FD4FF":Tone;}}
- public string StatusFill{get{return Suggested?"#284DDFA8":Eligible&&MB>=64?"#21B496FF":State=="Protected"?"#1D54DFAD":State=="Window open"?"#1E69B8FF":"#1589A5C2";}}
+ public string StatusText{get{return Eligible?(!InScan?"Background":Score):State;}}
+ public string StatusInk{get{return Suggested?"#87F7D5":Eligible&&InScan?"#CBC1FF":State=="Window open"?"#9FD4FF":Tone;}}
+ public string StatusFill{get{return Suggested?"#284DDFA8":Eligible&&InScan?"#21B496FF":State=="Protected"?"#1D54DFAD":State=="Window open"?"#1E69B8FF":"#1589A5C2";}}
 }

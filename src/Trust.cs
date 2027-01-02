@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -56,13 +56,17 @@ partial class Program{
   return option=="All apps"||row.Trust==option;
  }
  static void ResetFilters(){
-  ai=only=false;
+  scanActive=ai=only=false;
   Get<TextBox>("Search").Clear();FilterTrust("All apps");
  }
  static void UpdateEmpty(){
   bool empty=table.Items.Count==0;
   Get<StackPanel>("EmptyPanel").Visibility=empty?Visibility.Visible:Visibility.Collapsed;
   if(!empty)return;
+      if(scanActive&&!rows.Any(r=>r.InScan)){
+       Label("Empty",rows.Count==0?"Waiting for processes":"No processes at "+Row.ScanMinimum+" MB or more");
+       Label("EmptyHelp",rows.Count==0?"Resume monitoring or wait for the next sample.":"Lower the minimum in Settings (Ctrl+,) or choose Exit scan.");return;
+      }
   bool missing=trustFilter!="All apps"&&!rows.Any(x=>MatchesCategory(x,trustFilter));
   Label("Empty",missing?"No running processes marked "+trustFilter:ai?"No matching suggestions":"No matching processes");
   Label("EmptyHelp",missing&&IsProtectionFilter(trustFilter)?"Click a shield in the Protect column to change this.":missing?"Show all processes and choose a label in the Trust column.":ai?(gaming?"Gaming mode needs at least 90 quiet seconds. Try clearing your filters.":"Learning takes at least 45 seconds. Try clearing your filters."):"Clear search and filters to see all running processes.");

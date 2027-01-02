@@ -1,4 +1,4 @@
-﻿using System;using System.IO;using System.Linq;using System.Windows;using System.Windows.Controls;using System.Threading.Tasks;
+using System;using System.IO;using System.Linq;using System.Windows;using System.Windows.Controls;using System.Threading.Tasks;
 partial class Program{
 static void CheckClick(string id){
  w.UpdateLayout();
@@ -254,7 +254,7 @@ static async Task PreviewFree(){
  if(Get<TextBlock>("Heading").ActualWidth<80)throw new Exception("Process controls clipped");
  if(table.Columns.Where(col=>col.Visibility==Visibility.Visible).Sum(col=>col.ActualWidth)>table.ActualWidth+1)throw new Exception("Clipped table");
  draw();AssertFit();Capture("CompactSelected");
- table.SelectedItem=rows[3];w.UpdateLayout();CheckClick("CloseSelected");CheckClick("LimitSelected");CheckClick("AskApp");
+ rows[3].ImagePath=@"C:\Games\Spotify.exe";table.SelectedItem=rows[3];w.UpdateLayout();CheckClick("CloseSelected");CheckClick("LimitSelected");CheckClick("AskApp");
  Visible("AutoPanel",true);Note("Choose tasks to set up automatic cleanup.");w.UpdateLayout();
  if(table.ActualHeight<80)throw new Exception("No room left for processes");
  Capture("CompactDetails");Note("");Visible("AutoPanel",false);table.SelectedItem=null;
@@ -488,13 +488,148 @@ static async Task TestDescriptions(){
  File.AppendAllText("checks.log","Opt-in lookup and offline fallback both displayed in the app dialog\n");
  File.AppendAllText("checks.log","Descriptions passed: product aliases, helper context, full sentences, alternate providers, timeout, cancellation and recent results\n");
 }
+static void ExerciseDialog(string title,Action run,Action<Window> verify){
+ Exception failure=null;bool seen=false;
+ w.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,new Action(()=>{
+  var dlg=Application.Current.Windows.Cast<Window>().FirstOrDefault(x=>x.Owner==w&&x.Title==title);
+  try{
+   if(dlg==null)throw new Exception("Missing dialog "+title);
+   seen=true;dlg.UpdateLayout();verify(dlg);
+  }catch(Exception ex){failure=ex;}
+  finally{if(dlg!=null&&dlg.IsVisible)dlg.Close();}
+ }));
+ run();
+ if(failure!=null)throw failure;
+ if(!seen)throw new Exception("Dialog not shown: "+title);
+}
+static async Task TestProcessActions(){
+ var original=rows.ToArray();rows.Clear();
+ var window=new Row{Id=56789,Start=10,ImagePath=@"C:\Example\Browser.exe",Name="Browser",MB=245,State="Window open",UserApp=true,HasWindow=true,AppProcess=true};
+ var renderer=new Row{Id=56790,Start=12,ImagePath=window.ImagePath,Name=window.Name,MB=193,State="App open",UserApp=true,AppProcess=true};
+ var shell=new Row{Id=56791,Start=13,ImagePath=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe"),Name="explorer",MB=170,State="Window open",HasWindow=true};
+ var svc=new Row{Id=56792,Start=14,Name="System",State="Reserved",MB=87};
+ rows.Add(window);rows.Add(renderer);rows.Add(shell);rows.Add(svc);View();
+ table.SelectedItem=renderer;w.UpdateLayout();CheckClick("CloseSelected");CheckClick("LimitSelected");
+ if(CloseTarget(renderer)!=window||renderer.CloseVisible!=Visibility.Visible||LimitTarget(renderer)!=renderer)throw new Exception("Helper targets");
+ Capture("ProcessActions");
+ table.SelectedItem=shell;w.UpdateLayout();
+ if(B("LimitSelected").IsEnabled||!shell.ExplorerShell||LimitTarget(shell)!=null||CanEndTask(shell)||(string)B("CloseSelected").Content!="Close folder…")throw new Exception("Explorer guard");
+ table.SelectedItem=svc;
+ if(B("LimitSelected").IsEnabled||B("CloseSelected").IsEnabled||CanEndTask(svc))throw new Exception("Reserved guard");
+ rows.Clear();View();
+ using(var child=System.Diagnostics.Process.Start(System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName,"--test-leaf")){
+  await Task.Delay(320);
+  var p=(await Task.Run(()=>Scan())).Single(x=>x.Id==child.Id);
+  rows.Add(p);View();table.SelectedItem=p;w.UpdateLayout();
+  if(!p.PersonalProcess||p.HasWindow||LimitTarget(p)!=p||!CanEndTask(p))throw new Exception("Background identity "+p.State);
+  CheckClick("LimitSelected");CheckClick("CloseSelected");
+  var family=new AppFamily(CloseMember.Open(p.Id));
+  var cap=ApplyNewLimit(p,family,family.Members.ToArray(),256);
+  if(JobLimits.Read(cap.Job)!=256||!cap.Release())throw new Exception("No headless limit");
+  var state=p.State;
+  keep.Add(p.Name);p.State="Protected";
+  try{
+   var approved=new AppFamily(CloseMember.Open(p.Id));
+   if(IsLimitRoot(p,approved.Members[0])||CanEndTask(p))throw new Exception("Missing protected gate");
+   ExerciseDialog("Limit RAM",()=>LimitDialog(p,approved,null),dlg=>{
+    var permit=(CheckBox)dlg.FindName("ProtectedConsent");
+    var apply=(Button)dlg.FindName("Apply");
+    if(!permit.IsVisible||apply.IsEnabled)throw new Exception("Protected consent missing");
+    permit.IsChecked=true;permit.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+    ((Slider)dlg.FindName("Cap")).Value=384;
+    if(!apply.IsEnabled)throw new Exception("No explicit protected override");
+    CaptureView("ProtectedLimit",(FrameworkElement)dlg.Content);
+    apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+   });
+   var safety=CapFor(p);
+   if(safety==null)throw new Exception("Protected test limit missing");
+   SweepLimits(false);
+   if(JobLimits.Read(safety.Job)!=384||!safety.Release()||!keep.Contains(p.Name))throw new Exception("Protected consent or cleanup changed");
+  }finally{keep.Remove(p.Name);p.State=state;}
+  p.Start++;
+  if(EndReviewedTask(p,m=>true)||child.HasExited)throw new Exception("Stale PID end");
+  p.Start--;
+  if(EndReviewedTask(p,m=>false)||child.HasExited)throw new Exception("End cancel");
+  if(!EndReviewedTask(p,m=>true)||!child.WaitForExit(1500))throw new Exception("Failed to end verified test child");
+ }
+ rows.Clear();foreach(var r in original)rows.Add(r);View();
+ File.AppendAllText("checks.log","Helper action routing, Explorer safeguards, real background cap, protected consent, stale PID and confirmed background exit passed\n");
+}
+static void TestSmartScan(){
+ Action<string> click=name=>B(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+ var prev=rows.ToList();rows.Clear();
+ var tiny=new Row{Name="Mini",MB=14.999,State="Background",Id=800};
+ var edge=new Row{Name="Browser",MB=15,State="Window open",Id=801};
+ rows.Add(tiny);rows.Add(edge);
+ rows.Add(new Row{Name="Shield",MB=41,State="Protected",Id=802});
+ rows.Add(new Row{Name="OS",MB=62,State="Reserved",Id=803});
+ rows.Add(new Row{Name="Worker",MB=115,State="App open",Id=804});
+ for(int i=0;i<14;i++)rows.Add(new Row{Name="Idle "+(i+1),Id=900+i,State="Background",MB=15+i,Seen=DateTime.UtcNow,QuietSince=DateTime.UtcNow.AddMinutes(-1),Streak=20,Stable=30});
+ if(Row.ScanMinimum!=15||limit.Value!=85||dense)throw new Exception("Scan defaults");
+ Get<TextBox>("Search").Text="Mini";ApplySearch();FilterTrust("Protected");
+ click("SmartScan");w.UpdateLayout();CheckClick("Settings");CheckClick("SmartScan");
+ if(!scanActive||table.Items.Count!=18||table.Items.Contains(tiny)||!table.Items.Contains(edge)||table.Items.Cast<Row>().Count(x=>x.Suggested)!=14)throw new Exception("Scan omitted a process or ignored the minimum");
+ Capture("SmartScan");
+ click("ScanAI");
+ if(table.Items.Count!=14||table.Items.Cast<Row>().Any(r=>!r.Eligible))throw new Exception("Suggestions unsafe");
+ click("ScanAI");
+ ExerciseDialog("Review cleanup",()=>click("Smart"),dlg=>{
+  var panel=(StackPanel)dlg.FindName("ReviewRows");
+  if(panel.Children.Count!=14)throw new Exception("Incomplete review");
+  var all=(Button)dlg.FindName("ToggleAll");
+  all.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+  if(((Button)dlg.FindName("TrimChosen")).IsEnabled)throw new Exception("Empty review allowed");
+  all.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+  ((CheckBox)panel.Children[0]).IsChecked=false;
+  if(!((Button)dlg.FindName("TrimChosen")).Content.ToString().Contains("13"))throw new Exception("Review deselection");
+  CaptureView("Review",(FrameworkElement)dlg.Content);
+ });
+ if(reviewing||locked)throw new Exception("Review did not unlock");
+ ExerciseDialog("Ramwell settings",()=>click("Settings"),dlg=>{
+  var field=(TextBox)dlg.FindName("MinimumInput");
+  var save=(Button)dlg.FindName("Save");
+  CaptureView("Settings",(FrameworkElement)dlg.Content);
+  foreach(string bad in new[]{"","-2","513","1.5","NaN"}){
+   field.Text=bad;if(save.IsEnabled)throw new Exception("Invalid minimum accepted");
+  }
+  ((Button)dlg.FindName("Preset0")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+  if(field.Text!="0"||!save.IsEnabled)throw new Exception("All sizes preset");
+  ((Slider)dlg.FindName("MinimumSlider")).Value=16;
+  if(field.Text!="16")throw new Exception("Slider input");
+  field.Text="41";
+  if(((Slider)dlg.FindName("MinimumSlider")).Value!=41)throw new Exception("Manual input");
+  ((CheckBox)dlg.FindName("Compact")).IsChecked=true;
+  ((Slider)dlg.FindName("Trigger")).Value=90;
+  save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+ });
+ if(Row.ScanMinimum!=41||table.Items.Count!=3||!dense||limit.Value!=90||automatic||B("Smart").IsEnabled)throw new Exception("Changes did not apply");
+ Row.ScanMinimum=0;limit.Value=75;LoadScanSettings();
+ if(Row.ScanMinimum!=41||limit.Value!=90||!ReadSearchSetting(DensityPath()))throw new Exception("Settings did not persist");
+ ExerciseDialog("Ramwell settings",()=>click("Settings"),dlg=>{
+  ((Button)dlg.FindName("Defaults")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+ });
+ if(Row.ScanMinimum!=41||!dense||limit.Value!=90)throw new Exception("Cancel lost settings");
+ ExerciseDialog("Ramwell settings",()=>click("Settings"),dlg=>{
+  ((Button)dlg.FindName("Defaults")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+  ((Button)dlg.FindName("Save")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+ });
+ if(Row.ScanMinimum!=15||table.Items.Count!=18||dense||limit.Value!=85)throw new Exception("Reset defaults");
+ tiny.Update(new Row{MB=15,State="Background"});View();
+ if(table.Items.Count!=19)throw new Exception("Threshold crossing");
+ click("SmartScan");if(scanActive||table.Items.Count!=19)throw new Exception("Exit scan");
+ File.WriteAllLines(ScanPath(),new[]{"-12","101"});LoadScanSettings();
+ if(Row.ScanMinimum!=15||limit.Value!=85)throw new Exception("Invalid settings fallback");
+ File.Delete(ScanPath());
+ rows.Clear();foreach(var r in prev)rows.Add(r);ResetFilters();Note("");
+ File.AppendAllText("checks.log","Scan boundary, all statuses, live size changes, 14-item cleanup review, Settings, save, cancel and reset passed\n");
+}
 static void Exercise(){
  busy=true;
  file=Path.GetFullPath("mock-protected.txt");
  trustFile=Path.GetFullPath("mock-labels.txt");
  keep.Clear();trust.Clear();
  w.ShowInTaskbar=false;w.Opacity=0;w.ShowActivated=false;w.Loaded+=async(s,e)=>{try{
-SetSkin(0,false);Accent("62E6C2",false);await CheckTutorial();await TestDescriptions();var r=new Row{Name="Preview",ImagePath=@"C:\Tests\Preview.exe",Id=54321,State="Background",MB=100,Delta=2};
+SetSkin(0,false);Accent("62E6C2",false);await CheckTutorial();TestSmartScan();await TestProcessActions();await TestDescriptions();var r=new Row{Name="Preview",ImagePath=@"C:\Tests\Preview.exe",Id=54321,State="Background",MB=100,Delta=2};
 rows.Add(r);
 View();table.SelectedItem=r;w.UpdateLayout();CheckClick("AskApp");
 var proc=System.Diagnostics.Process.GetCurrentProcess();
@@ -673,7 +808,7 @@ var twin=new Row{Name="OPEN",Id=78013,State="Reserved",MB=23};
 rows.Add(extra);rows.Add(twin);
 double wide=w.Width,tall=w.Height;
  w.Width=960;w.Height=640;w.UpdateLayout();
- CheckClick("ExpandGraph");CheckClick("UpdatesButton");CheckClick("Specs");CheckClick("Apps");CheckClick("Density");
+ CheckClick("SmartScan");CheckClick("Settings");CheckClick("ExpandGraph");CheckClick("UpdatesButton");CheckClick("Specs");CheckClick("Apps");CheckClick("Density");
  w.Width=wide;w.Height=tall;w.UpdateLayout();
  CheckClick("Apps");Show("Apps");w.UpdateLayout();
 var totals=Get<DataGrid>("Groups");var matching=totals.Items.Cast<AppTotal>().Single(x=>x.Name.Equals("Open",StringComparison.OrdinalIgnoreCase));

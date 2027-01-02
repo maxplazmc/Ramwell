@@ -68,14 +68,14 @@ partial class Program {
  // The desktop dispatcher owns this list. An open Process handle and the
  // original creation time pin the identity even across pauses and PID reuse.
  static readonly List<MemoryCap> caps=new List<MemoryCap>();
- static bool SafeLimitMember(CloseMember member){
-  return !keep.Contains(member.Name)&&member.Id!=self&&member.Verify();
+ static bool SafeLimitMember(CloseMember member,bool allowProtected=false){
+  return (allowProtected||!keep.Contains(member.Name))&&member.Id!=self&&member.Verify();
  }
- static bool IsLimitRoot(Row row,CloseMember root){
-  return row!=null&&row.CanClose&&!row.IsProtected&&row.Id==root.Id&&row.Start==root.Started&&
+ static bool IsLimitRoot(Row row,CloseMember root,bool allowProtected=false){
+  return row!=null&&root!=null&&row.PersonalProcess&&(allowProtected||!row.IsProtected)&&row.Id==root.Id&&row.Start==root.Started&&
    String.Equals(row.Name,root.Name,StringComparison.OrdinalIgnoreCase)&&
    String.Equals(row.ImagePath,root.PathName,StringComparison.OrdinalIgnoreCase)&&
-   SafeLimitMember(root)&&IsAppWindow(root.App.MainWindowHandle);
+   SafeLimitMember(root,allowProtected);
  }
  static long CommitMiB(IEnumerable<CloseMember> members){
   long bytes=0;
@@ -97,14 +97,15 @@ partial class Program {
   internal readonly SafeFileHandle Job;
   internal readonly AppFamily Family;
   internal int Value;
+  internal bool ApprovedProtectedRoot;
   internal CloseMember Root {get{return Members[0];}}
   internal MemoryCap(AppFamily family,CloseMember[] members){
    Family=family;Members=members;Job=JobLimits.Create();
   }
   internal void Change(Row target,int mib){
-   if(!IsLimitRoot(target,Root))throw new InvalidOperationException("The window closed, changed or is protected. Choose it again.");
+   if(!IsLimitRoot(target,Root,ApprovedProtectedRoot))throw new InvalidOperationException("The process exited, changed or is protected. Choose it again.");
    var current=Members.Where(m=>m.Running()).ToArray();
-   if(current.Length==0||current[0]!=Root||current.Any(m=>!SafeLimitMember(m)))
+   if(current.Length==0||current[0]!=Root||current.Any(m=>!SafeLimitMember(m,ApprovedProtectedRoot&&m==Root)))
     throw new InvalidOperationException("A process changed or is protected. Review this app again.");
    long safe=MinimumLimit(CommitMiB(current));
    if(mib<safe||mib%64!=0)throw new InvalidOperationException("Choose at least "+safe.ToString("N0")+" MiB for current use and a small margin.");
@@ -119,14 +120,14 @@ partial class Program {
    Value=0;caps.Remove(this);Job.Dispose();Family.Dispose();return true;
   }
  }
- static MemoryCap ApplyNewLimit(Row target,AppFamily family,CloseMember[] members,int mib){
-  if(members.Length==0||members[0]!=family.Members[0]||!IsLimitRoot(target,members[0])||
-     members.Any(m=>!family.Members.Contains(m)||!SafeLimitMember(m)))
+ static MemoryCap ApplyNewLimit(Row target,AppFamily family,CloseMember[] members,int mib,bool allowProtected=false){
+  if(members.Length==0||members[0]!=family.Members[0]||!IsLimitRoot(target,members[0],allowProtected)||
+     members.Any(m=>!family.Members.Contains(m)||!SafeLimitMember(m,allowProtected&&m==members[0])))
    throw new InvalidOperationException("A process changed or is protected. Review this app again.");
   if(mib<MinimumLimit(CommitMiB(members))||mib%64!=0)throw new InvalidOperationException("Increase the limit to leave room above current use.");
   if(members.Any(m=>caps.Any(c=>c.Members.Any(p=>p.Id==m.Id&&p.Started==m.Started))))
    throw new InvalidOperationException("One of these processes already has a limit. Remove its existing limit first.");
-  var cap=new MemoryCap(family,members);
+  var cap=new MemoryCap(family,members){ApprovedProtectedRoot=allowProtected&&target.IsProtected};
   try{
    // Never attach a running process to a restricted job. A failed join leaves
    // an inert grouping only. Windows does not support detaching a process.
@@ -139,7 +140,8 @@ partial class Program {
  static void SweepLimits(bool ending){
   for(int i=caps.Count-1;i>=0;i--){
    var cap=caps[i];
-   if(ending||!cap.Root.Running()||cap.Members.Any(m=>keep.Contains(m.Name))){
+   if(!keep.Contains(cap.Root.Name))cap.ApprovedProtectedRoot=false;
+   if(ending||!cap.Root.Running()||cap.Members.Any(m=>keep.Contains(m.Name)&&!(m==cap.Root&&cap.ApprovedProtectedRoot))){
     if(!cap.Release()&&!ending)Note("Could not clear the limit on "+cap.Root.Name+". Save your work and restart that app.");
    }
   }
@@ -149,11 +151,19 @@ partial class Program {
   return caps.FirstOrDefault(c=>c.Root.Id==row.Id&&c.Root.Started==row.Start);
  }
  static Row LimitTarget(Row selected){
-  if(CapFor(selected)!=null)return selected;
-  return CloseTarget(selected);
+  if(selected==null||!rows.Contains(selected))return null;
+      foreach(var cap in caps){
+       if(cap.Members.Any(m=>m.Id==selected.Id&&m.Started==selected.Start))
+        return rows.FirstOrDefault(r=>r.Id==cap.Root.Id&&r.Start==cap.Root.Started);
+      }
+      return selected.PersonalProcess&&selected.Id!=self?selected:null;
  }
- static Row LimitGroupTarget(string name,Row unique){
-  if(caps.Count==0)return unique;
+ static Row LimitGroupTarget(string name,Row unique,IEnumerable<Row> group=null){
+  if(unique==null){
+       var valid=(group??rows).Where(r=>r.PersonalProcess&&r.Id!=self&&String.Equals(name,r.Name,StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+       if(valid.Length==1)unique=valid[0];
+      }
+      if(caps.Count==0)return unique;
   var roots=caps.Where(c=>String.Equals(c.Root.Name,name,StringComparison.OrdinalIgnoreCase)).ToArray();
   if(roots.Length==0)return unique;
   if(roots.Length!=1)return null;
@@ -164,14 +174,14 @@ partial class Program {
  static string LimitHintFor(Row r){
   if(r==null)return "";
   if(LimitValue(r)>0)return "Current cap · "+LimitValue(r).ToString("N0")+" MiB. Change or remove it.";
-  if(r.IsProtected)return "Unprotect this app before limiting its memory.";
+  if(r.IsProtected)return "Review a manual limit for this PID. Cleanup protection stays on.";
   return "Choose a temporary memory limit for "+r.Name+" (PID "+r.Id+").";
  }
 
  static async void ShowLimit(Row row){
   if(row==null||locked)return;
   var active=CapFor(row);
-  if(active==null&&(row.IsProtected||keep.Contains(row.Name))){Note("Unprotect "+row.Name+" before setting a RAM limit.");return;}
+  if(active==null&&!row.PersonalProcess){Note("This process cannot be verified as your own app.");return;}
   locked=true;
   AppFamily pending=null;
   try{
@@ -179,9 +189,9 @@ partial class Program {
     var root=CloseMember.Open(row.Id);
     if(root==null){Note("Windows could not verify this process. No limit applied.");return;}
     pending=new AppFamily(root);
-    if(!IsLimitRoot(row,root)){Note("Choose an unprotected app with a visible window. No limit applied.");return;}
+    if(!IsLimitRoot(row,root,row.IsProtected)){Note("The process changed or Windows blocked verification. No limit applied.");return;}
     Note("Checking "+row.Name+" and its helpers…");
-    await Task.Run(()=>pending.Discover());
+    if(row.CanClose&&!row.IsProtected)await Task.Run(()=>pending.Discover());
     if(!w.IsVisible)return;
     Note("");
    }
@@ -211,6 +221,9 @@ partial class Program {
   var root=family.Members[0];
   var options=active==null?family.Members.Where(m=>m==root||(!keep.Contains(m.Name)&&m.Running())).ToArray():active.Members;
   var onlyRoot=new[]{root};
+      var consent=(CheckBox)dialog.FindName("ProtectedConsent");
+      bool ask=active==null&&row.IsProtected;
+      consent.Visibility=ask?Visibility.Visible:Visibility.Collapsed;
   Func<CloseMember[]> selected=()=>helpers.IsChecked==true?options:onlyRoot;
   label("AppName").Text=row.Name;
   label("AppName").ToolTip=row.Name;
@@ -237,7 +250,7 @@ partial class Program {
    string message=error!=""?error:value<minimum?"Leave room for current use. Choose at least "+minimum.ToString("N0")+" MiB.":"";
    feedback.Text=message;
    feedback.Visibility=message==""?Visibility.Collapsed:Visibility.Visible;
-   apply.IsEnabled=message==""&&(active==null||value!=active.Value);
+   apply.IsEnabled=(!ask||consent.IsChecked==true)&&message==""&&(active==null||value!=active.Value);
   };
   Action measure=()=>{
    try{
@@ -260,6 +273,7 @@ partial class Program {
   label("Max").Text=(slider.Maximum/1024).ToString("N0")+" GiB";
   slider.Value=active!=null?active.Value:Math.Max(512L,((use+Math.Max(256L,use/2)+63L)/64L)*64L);
   slider.ValueChanged+=(s,e)=>{error="";show();};
+  consent.Click+=(s,e)=>show();
   helpers.Click+=(s,e)=>{error="";scope();};
   button("Less").Click+=(s,e)=>slider.Value-=64;
   button("More").Click+=(s,e)=>slider.Value+=64;
@@ -269,7 +283,8 @@ partial class Program {
   apply.Click+=(s,e)=>{
    try{
     int value=(int)slider.Value;
-    if(active==null)ApplyNewLimit(row,family,selected(),value);
+    if(ask&&consent.IsChecked!=true)return;
+    if(active==null)ApplyNewLimit(row,family,selected(),value,ask);
     else active.Change(row,value);
     result=row.Name+"   ·   "+value.ToString("N0")+" MiB limit active. Choose Edit limit to change or remove it.";
     dialog.DialogResult=true;
