@@ -4,15 +4,21 @@
 
 Ramwell shows which apps are using your memory and helps you decide whether to free any of it. Its local RAM advisor checks background activity on your PC. Smart clean can trim memory while your apps stay open.
 
+## Scan and manage processes
+
+Choose **Smart scan** to see processes using at least 15 MB. In **Settings** (Ctrl+,), set a different minimum or choose 0 to see every process. Scan results include protected tasks. Only eligible background tasks can be trimmed by Smart clean.
+
+Select a row in **Overview** to see its actions. **Close app** requests a normal exit. For a helper you may be offered **Close main app**. Save your work before using **End task**, which immediately stops the selected process. Windows shell actions are limited to closing a folder window.
+
 ## Set a temporary limit
 
-Open **Apps → Limit RAM**, or select a window in Overview. Drag the slider, use the arrow keys, or choose the plus and minus buttons to adjust by 64 MiB. Review the process list and choose **Apply limit**. Dragging alone changes nothing. Use **Edit limit → Remove limit** to undo it.
+Select a process in Overview and choose **Limit RAM**, or open **Apps → Limit RAM**. Drag the slider, use the arrow keys, or choose the plus and minus buttons to adjust by 64 MiB. Review the process list and choose **Apply limit**. Dragging alone changes nothing. Use **Edit limit → Remove limit** to undo it.
 
 Save your work first. The selected app can crash or lose unsaved work if Windows refuses a memory allocation. This cap covers committed memory shared by the selected process and the verified helpers included at the time of applying it. New processes and unrelated instances stay outside it. The RAM column measures resident memory and can show a different value. This control does not immediately free RAM.
 
-Protected apps, Windows components, hidden helpers without a verified window and some sandboxed apps cannot be limited directly. Closing the main process, protecting it or quitting Ramwell normally clears the cap. Windows retains process grouping until the processes exit. If Ramwell is forcibly stopped, restart the affected app and its helpers to clear remaining restrictions.
+Verified background tasks can also be limited. A protected process requires separate confirmation for a single-process cap and stays protected from cleanup. Windows components, unverified processes and some sandboxed apps cannot be limited. Closing the main process, protecting it or quitting Ramwell normally clears the cap. Windows retains process grouping until the processes exit. If Ramwell is forcibly stopped, restart the affected app and its helpers to clear remaining restrictions.
 
-This repository contains **Ramwell Free 2.5.0 for Windows x64** and **Ramwell CMD 2.4.1**. It includes the C# and WPF source, interface artwork, build script, and tests. The website may offer a different installer version. Ramwell Premium and the macOS preview are separate projects.
+This repository contains **Ramwell Free 2.6.0 for Windows x64** and **Ramwell CMD 2.4.1**. It includes the C# and WPF source, interface artwork, build script, and tests. The website may offer a different installer version. Ramwell Premium and the macOS preview are separate projects.
 
 **Personal use only.** You can read the source and build and run it privately for personal, noncommercial use. Commercial use and redistribution require separate permission. See the [Ramwell Free license](LICENSE) for details, including GitHub forks.
 
