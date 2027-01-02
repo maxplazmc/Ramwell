@@ -121,7 +121,7 @@ for %%i in (0 1 2 3 4) do call :image banner%%i
     "/r:%out%\Microsoft.Web.WebView2.Wpf.dll" "/r:%out%\Microsoft.Web.WebView2.Core.dll" ^
     "/r:%framework%\WPF\PresentationFramework.dll" "/r:%framework%\WPF\PresentationCore.dll" "/r:%framework%\WPF\WindowsBase.dll" ^
     /r:System.Windows.Forms.dll /r:System.Xaml.dll /r:System.Management.dll /r:System.Net.Http.dll /r:System.Web.Extensions.dll /r:System.Security.dll ^
-    src\OverviewStore.cs src\AppLookup.cs src\About.cs src\Identification.cs src\ProcessDialog.cs src\Trust.cs src\Memory.cs src\Session.cs ^
+    src\Limits.cs /resource:src\LimitWindow.xaml,limitwindow src\OverviewStore.cs src\AppLookup.cs src\About.cs src\Identification.cs src\ProcessDialog.cs src\Trust.cs src\Memory.cs src\Session.cs ^
     src\Themes.cs src\Tutorial.cs src\Ambient.cs src\Art.cs src\Worlds.cs src\Intelligence.cs src\Modes.cs src\Graph.cs ^
     src\Close.cs src\Updates.cs src\WebUpdates.cs %extra%
 if errorlevel 1 exit /b 1
