@@ -238,6 +238,10 @@ static void Advice(){
  var selected=table.SelectedItem as Row;
  var target=CloseTarget(selected);
  Visible("CloseSelected",target!=null);
+ var cap=LimitTarget(selected);
+ Visible("LimitSelected",cap!=null);
+ B("LimitSelected").Content=LimitLabelFor(cap);
+ B("LimitSelected").ToolTip=LimitHintFor(cap);
  B("CloseSelected").ToolTip=target==null?null:"Review closing "+target.Name+" (PID "+target.Id+")";
  B("CloseSelected").Content=target==selected?"Close app":"Close main app";
 
@@ -372,7 +376,7 @@ static void Protect(string name){
  var updated=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
  try{Directory.CreateDirectory(Path.GetDirectoryName(file));if(File.Exists(file))updated.UnionWith(File.ReadAllLines(file));
  if(add)updated.Add(name);else updated.Remove(name);
- SaveLines(file,updated);keep=updated;}
+ SaveLines(file,updated);keep=updated;SweepLimits(false);}
  catch(Exception e){Note(e.Message);return;}
  foreach(var r in rows)r.SetProtection(keep.Contains(r.Name));
  if(automatic)ModeLabel();View();if(page!="Keep")Note(name+(add?" is protected across all instances.":" removed from cleanup protection."));
@@ -426,11 +430,17 @@ sealed class AppTotal:INotifyPropertyChanged {
  public int Windows;
  public bool Saved;
  public Row Target;
+ public Row LimitRow;
+ public int Applied;
+ public string LimitLabel {get{return LimitLabelFor(LimitRow);}}
+ public string LimitHint {get{return LimitHintFor(LimitRow);}}
+ public Visibility LimitVisible {get{return LimitRow!=null?Visibility.Visible:Visibility.Collapsed;}}
  public Visibility CanRequest {get{return Target!=null?Visibility.Visible:Visibility.Collapsed;}}
  public string CloseHint {get{return Target==null?"":"Review closing "+Name+" (PID "+Target.Id+")";}}
  public event PropertyChangedEventHandler PropertyChanged;
  public void RefreshFrom(AppTotal source){
-  if(Count==source.Count&&Total==source.Total&&Icon==source.Icon&&Share==source.Share&&Name==source.Name&&Windows==source.Windows&&Saved==source.Saved&&Target==source.Target)return;
+  if(Count==source.Count&&Total==source.Total&&Icon==source.Icon&&Share==source.Share&&Name==source.Name&&Windows==source.Windows&&Saved==source.Saved&&Target==source.Target&&LimitRow==source.LimitRow&&Applied==source.Applied)return;
+  LimitRow=source.LimitRow;Applied=source.Applied;
   Windows=source.Windows;Saved=source.Saved;Target=source.Target;
   Count=source.Count;Total=source.Total;Icon=source.Icon;Share=source.Share;Name=source.Name;
   if(PropertyChanged!=null)PropertyChanged(this,new PropertyChangedEventArgs(""));
@@ -480,7 +490,11 @@ static void UpdateGroups(){
   Saved=g.Any(x=>x.IsProtected),Windows=g.Count(x=>x.CanClose),Target=UniqueWindow(g)
  }).ToArray();
  double peak=Math.Max(1,all.Select(a=>a.Total).DefaultIfEmpty().Max());
- foreach(var a in all)a.Share=100*a.Total/peak;
+ foreach(var a in all){
+  a.Share=100*a.Total/peak;
+  a.LimitRow=LimitGroupTarget(a.Name,a.Target);
+  a.Applied=LimitValue(a.LimitRow);
+ }
  var selectedNames=new HashSet<string>(rows.Where(x=>MatchesQuery(x,keyword,raw)).Select(x=>x.Name),StringComparer.OrdinalIgnoreCase);
  Label("AllNumber",all.Length.ToString());
  Label("WindowNumber",all.Count(a=>a.Windows>0).ToString());
@@ -568,7 +582,11 @@ static void Tools(TextBox search){
   var button=e.OriginalSource as Button;
   var item=button==null?null:button.DataContext as AppTotal;
   if(item==null)return;
-  if((string)button.Tag=="closeGroup"){
+  if((string)button.Tag=="limitGroup"){
+   var target=LimitGroupTarget(item.Name,UniqueWindow(rows.Where(r=>String.Equals(r.Name,item.Name,StringComparison.OrdinalIgnoreCase))));
+   if(target==null||target!=item.LimitRow){Note("App changed. Choose a process in Details.");return;}
+   ShowLimit(target);
+  }else if((string)button.Tag=="closeGroup"){
    var target=UniqueWindow(rows.Where(r=>String.Equals(r.Name,item.Name,StringComparison.OrdinalIgnoreCase)));
    if(target==null||target!=item.Target){Note("Window changed. Choose a process in Details.");return;}
    CloseApp(target);
@@ -701,6 +719,7 @@ static async void Show(string name){
  try{if(File.Exists(file))keep.UnionWith(File.ReadAllLines(file));}catch{MessageBox.Show("Cannot read protections. Check access to "+file);return;}
  table=Get<DataGrid>("Table");results=new System.Windows.Data.ListCollectionView(rows);results.Filter=Matches;table.ItemsSource=results;table.SelectionChanged+=(s,e)=>Advice();
  B("CloseSelected").Click+=(s,e)=>{var target=CloseTarget(table.SelectedItem as Row);if(target!=null)CloseApp(target);};
+ B("LimitSelected").Click+=(s,e)=>ShowLimit(LimitTarget(table.SelectedItem as Row));
  B("AskApp").Click+=(s,e)=>ExplainProcess(table.SelectedItem as Row);
  B("RefreshAdvice").Click+=(s,e)=>{Report();Get<ScrollViewer>("Info").ScrollToTop();};
  B("ClearAll").Click+=(s,e)=>ResetFilters();
@@ -764,7 +783,7 @@ static async void Show(string name){
  B("Clean").Click+=(s,e)=>Clean();
  foreach(string n in new[]{"Tasks","Apps","Keep","Specs","Insights"})B(n).Click+=(s,e)=>Show(n);
  var timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};int ticks=0;
- timer.Tick+=(s,e)=>{if(updateDialog)return;Meter();if(++ticks%(gaming?6:3)==0)Refresh();};
+ timer.Tick+=(s,e)=>{SweepLimits(false);if(updateDialog)return;Meter();if(++ticks%(gaming?6:3)==0)Refresh();};
  w.Loaded+=(s,e)=>{
  Show("Tasks");Meter();Refresh();timer.Start();
  StartIfNew();
@@ -773,6 +792,7 @@ static async void Show(string name){
 #if UI_TEST
  Exercise();
 #endif
- app.Run(w);
+ app.Exit+=(s,e)=>SweepLimits(true);
+ try{app.Run(w);}finally{SweepLimits(true);}
 }
 }

@@ -12,7 +12,7 @@ using Microsoft.Win32;
 #if RAMWELL_CMD
 [assembly:AssemblyVersion("2.4.1.0")]
 #else
-[assembly:AssemblyVersion("2.4.2.0")]
+[assembly:AssemblyVersion("2.5.0.0")]
 #endif
 partial class Updates {
  const string uninstall=@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6FC18B3F-B89C-45C3-BC42-B38CFED729AF}_is1";

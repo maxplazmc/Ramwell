@@ -9,8 +9,76 @@ static void CheckClick(string id){
 }
 static void RunTestWindow(Application app){
  var test=new Window{Title="Ramwell disposable test",Width=200,Height=100,ShowInTaskbar=true,ShowActivated=false,Opacity=0};
- var timeout=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(9)};
+ var timeout=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(24)};
+ var probe=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMilliseconds(70)};
+ probe.Tick+=(s,e)=>{
+  var fileName="test-commit-"+System.Diagnostics.Process.GetCurrentProcess().Id;
+  if(!File.Exists(fileName+".go"))return;
+  File.Delete(fileName+".go");
+  var ptr=VirtualAlloc(IntPtr.Zero,new UIntPtr(272*1048576),0x3000,4);
+  if(ptr!=IntPtr.Zero)VirtualFree(ptr,UIntPtr.Zero,0x8000);
+  File.WriteAllText(fileName+".result",ptr==IntPtr.Zero?"denied":"ok");
+ };probe.Start();
  timeout.Tick+=(s,e)=>test.Close();timeout.Start();app.Run(test);
+}
+[System.Runtime.InteropServices.DllImport("kernel32.dll")]static extern IntPtr VirtualAlloc(IntPtr addr,UIntPtr size,uint type,uint protect);
+[System.Runtime.InteropServices.DllImport("kernel32.dll")]static extern bool VirtualFree(IntPtr addr,UIntPtr size,uint type);
+static async Task ProbeAllocation(Row target,string expected){
+ var prefix="test-commit-"+target.Id;
+ File.WriteAllText(prefix+".go","");
+ for(int i=0;i<65&&!File.Exists(prefix+".result");i++)await Task.Delay(50);
+ await Task.Delay(40);
+ var result=File.ReadAllText(prefix+".result");File.Delete(prefix+".result");
+ if(result!=expected)throw new Exception("Windows allocation: got "+result+", expected "+expected);
+}
+static void LimitClickTest(Row target,AppFamily family,MemoryCap cap,string action,int amount){
+ var test=w.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,new Action(()=>{
+  var dlg=Application.Current.Windows.Cast<Window>().Single(d=>d.Owner==w&&d.Title=="Limit RAM");
+  try{
+   var slider=(Slider)dlg.FindName("Cap");var apply=(Button)dlg.FindName("Apply");
+   slider.Value=amount;dlg.UpdateLayout();
+   
+   if(slider.ActualWidth<220||!ReadPanel(dlg).Any(t=>t.Text.Contains("may crash")))throw new Exception("Warning or slider missing "+slider.ActualWidth);
+   if(action=="Apply"&&(!apply.IsEnabled||LimitValue(target)==amount))throw new Exception("Slider applied before confirmation or unavailable: "+((TextBlock)dlg.FindName("Feedback")).Text);
+   if(action=="Apply")CaptureView(cap==null?"Limit":"LimitEdit",(FrameworkElement)dlg.Content);
+   if(action=="Cancel")return;
+   ((Button)dlg.FindName(action)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+   if(dlg.IsVisible)throw new Exception("Limit action failed: "+((TextBlock)dlg.FindName("Feedback")).Text);
+  }finally{if(dlg.IsVisible)dlg.Close();}
+ }));
+ LimitDialog(target,family,cap);
+ test.Task.GetAwaiter().GetResult();
+}
+static async Task TestMemoryCap(Row target){
+ var member=CloseMember.Open(target.Id);
+ using(var family=new AppFamily(member)){
+  if(!IsLimitRoot(target,member))throw new Exception("Test app identity");
+  keep.Add(target.Name);
+  if(IsLimitRoot(target,member))throw new Exception("Protected cap");
+  keep.Remove(target.Name);target.Start++;
+  if(IsLimitRoot(target,member))throw new Exception("Stale cap");
+  target.Start--;
+  if(MinimumLimit(257)<=257)throw new Exception("no limit buffer");
+  LimitClickTest(target,family,null,"Cancel",256);
+  if(caps.Count!=0)throw new Exception("Cancelled cap");
+  await ProbeAllocation(target,"ok");
+  LimitClickTest(target,family,null,"Apply",256);
+  var cap=CapFor(target);
+  if(cap==null||JobLimits.Read(cap.Job)!=256)throw new Exception("Wrong native limit");
+  await ProbeAllocation(target,"denied");
+  LimitClickTest(target,family,cap,"Apply",768);
+  if(JobLimits.Read(cap.Job)!=768)throw new Exception("Limit not raised");
+  await ProbeAllocation(target,"ok");
+  cap.Change(target,256);
+  LimitClickTest(target,family,cap,"Remove",256);
+  if(caps.Count!=0)throw new Exception("Limit not removed");
+  await ProbeAllocation(target,"ok");
+ }
+ var next=new AppFamily(CloseMember.Open(target.Id));
+ ApplyNewLimit(target,next,next.Members.ToArray(),256);
+ SweepLimits(true);
+ await ProbeAllocation(target,"ok");
+ File.AppendAllText("checks.log","RAM slider, cancellation, protection, stale PID, live allocation denied at 256 MiB, allowed at 768 MiB, removal and exit cleanup passed\n");
 }
 // The disposable window exits normally. Its helper and that helper's child
 // stay up long enough to test the second confirmation, then time out.
@@ -37,6 +105,12 @@ static async Task TestFamily(){
    if(children.Length==2)break;
    await Task.Delay(70);
   }
+  var scope=new AppFamily(CloseMember.Open(target.Id));
+  await Task.Run(()=>scope.Discover());
+  if(scope.Members.Count!=3||scope.Members.Any(m=>m.Id==other.Id))throw new Exception("Unexpected memory scope");
+  var shared=ApplyNewLimit(target,scope,scope.Members.ToArray(),512);
+  if(JobLimits.Read(shared.Job)!=512||!shared.Release())throw new Exception("Job memory scope");
+  File.AppendAllText("checks.log","Three-process shared limit and independent sibling exclusion passed\n");
   int reviews=0;
   Func<CloseReview,bool> cancelDialog=review=>{
    var check=w.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,new Action(()=>{
@@ -90,6 +164,7 @@ static async Task TestClose(){
   File.AppendAllText("checks.log","Grouping, protection, refresh and name collision passed\n");
   var target=scan.Single(r=>r.Id==helper.Id);
   if(!target.CanClose||target.AppBadge!=Visibility.Visible||target.Eligible)throw new Exception("app detection "+target.State+target.HasWindow+target.UserApp);
+   await TestMemoryCap(target);
    keep.Add(target.Name);
    bool protectedAsked=false;
    if(RequestClose(target,msg=>{protectedAsked=true;return false;})||!protectedAsked)throw new Exception("protected close");
@@ -179,7 +254,7 @@ static async Task PreviewFree(){
  if(Get<TextBlock>("Heading").ActualWidth<80)throw new Exception("Process controls clipped");
  if(table.Columns.Where(col=>col.Visibility==Visibility.Visible).Sum(col=>col.ActualWidth)>table.ActualWidth+1)throw new Exception("Clipped table");
  draw();AssertFit();Capture("CompactSelected");
- table.SelectedItem=rows[3];w.UpdateLayout();CheckClick("CloseSelected");CheckClick("AskApp");
+ table.SelectedItem=rows[3];w.UpdateLayout();CheckClick("CloseSelected");CheckClick("LimitSelected");CheckClick("AskApp");
  Visible("AutoPanel",true);Note("Choose tasks to set up automatic cleanup.");w.UpdateLayout();
  if(table.ActualHeight<80)throw new Exception("No room left for processes");
  Capture("CompactDetails");Note("");Visible("AutoPanel",false);table.SelectedItem=null;
